@@ -287,7 +287,8 @@ def _fetch_feeds_parallel(sources) -> dict:
 
     if not targets:
         return {}
-    with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+    # One worker per feed, so a slow feed never makes the others wait for a second round.
+    with ThreadPoolExecutor(max_workers=min(24, len(targets))) as pool:
         return dict(zip(targets, pool.map(_safe_fetch, targets)))
 
 
@@ -357,20 +358,21 @@ def ingest_articles(
 
             source_result["parsed"] = len(parsed)
 
+            # One lookup per source instead of one per article: a hosted database
+            # makes every round trip count.
+            urls = [article["url"] for article in parsed]
+            seen = {
+                url for (url,) in db.query(NewsArticle.url).filter(NewsArticle.url.in_(urls)).all()
+            } if urls else set()
+
             for article in parsed:
-                existing = (
-                    db.query(NewsArticle)
-                    .filter(NewsArticle.url == article["url"])
-                    .first()
-                )
-                if existing:
+                if article["url"] in seen:
                     stats["skipped_duplicate"] += 1
                     source_result["skipped"] += 1
                     continue
 
-                record = NewsArticle(**article)
-                db.add(record)
-                db.flush()
+                seen.add(article["url"])
+                db.add(NewsArticle(**article))
                 stats["ingested"] += 1
                 source_result["ingested"] += 1
 
