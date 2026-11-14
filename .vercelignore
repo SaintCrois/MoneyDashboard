@@ -1,0 +1,14 @@
+# Keep the upload to what the deployment needs.
+.env
+.env.neon
+.pgdata/
+.venv/
+**/__pycache__/
+.pytest_cache/
+web/node_modules/
+web/dist/
+client/
+documents/
+database/
+radar_local.db
+server/tests/

@@ -1,5 +1,9 @@
 # Environment variables
 .env
+.env.neon
+
+# Vercel CLI link
+.vercel/
 
 # Python
 __pycache__/

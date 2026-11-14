@@ -1,0 +1,8 @@
+# Backend packages for the Vercel deployment (api/index.py).
+# Local development uses server/requirements.txt and client/requirements.txt.
+fastapi
+sqlalchemy
+psycopg2-binary
+python-dotenv
+httpx
+python-multipart
