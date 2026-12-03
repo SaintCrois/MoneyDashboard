@@ -217,3 +217,18 @@ def test_trace_reports_the_whole_news_store_when_given_only_the_window(price_fil
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, ARTICLES[:2], path=price_file, total_articles=900)
     assert result["trace"][3]["input"] == "ข่าวทั้งหมด 900 ข่าว"
     assert result["trace"][3]["output"].startswith("อยู่ในช่วงนี้ 2 ข่าว จาก 1 สำนัก")
+
+
+def test_summary_names_the_largest_part_and_counts_reasons_without_advice(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "cheap_pe", "typed:x"], 15, [], path=price_file)
+    summary = result["summary"]
+    assert summary["move"].startswith("ราคาลง 20.0%") and "มาจาก" in summary["move"]
+    assert summary["reasons"] == "เหตุผลที่จด 3 ข้อ: พบข้อมูลที่ต่างจากวันที่ซื้อ 1 ข้อ ยังไม่พบข้อมูลที่ขัด 1 ข้อ ไทนี่ตรวจให้ไม่ได้ 1 ข้อ"
+    for word in ("ควรซื้อ", "ควรขาย", "ควรถือ", "ถือต่อ", "ขายทิ้ง"):
+        assert word not in str(summary)
+
+
+def test_trace_says_when_the_visitor_limited_the_outlets(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, ARTICLES, path=price_file,
+                          total_articles=50, chosen_outlets=3)
+    assert result["trace"][3]["input"] == "ข่าวทั้งหมด 50 ข่าว ผู้ใช้เลือกใช้ 3 แหล่ง"

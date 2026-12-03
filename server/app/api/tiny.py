@@ -17,7 +17,11 @@ from app.api.insights import _article_dict, _companies
 from app.models.news_article import NewsArticle
 from app.database import get_db
 from app.services.price_split_service import data_mode, price_inventory, sector_inventory, worst_window
+from app.services.news_service import ingest_articles
+from app.services.news_sources import get_configured_sources
 from app.services.tiny_service import PriceDataUnavailable, check_thesis, reason_options
+from app.services.tiny_sources import (FeedProblem, add_custom, custom_sources, editable, preview, remove_custom,
+                                       site_of)
 
 router = APIRouter()
 
@@ -29,6 +33,20 @@ class ThesisCheckRequest(BaseModel):
     # Ids from /tiny/reasons, or "typed:<text>" for a reason the user wrote themselves.
     reason_ids: list[str] = Field(default_factory=list, max_length=6)
     drop_threshold_pct: float = Field(15, gt=0, le=90)
+    # Outlets whose news this check may use. None means every outlet. The choice is the visitor's own.
+    outlets: Optional[list[str]] = Field(default=None, max_length=80)
+
+
+class FeedAddress(BaseModel):
+    url: str = Field(..., min_length=8, max_length=500)
+
+
+class NewFeed(FeedAddress):
+    name: str = Field(..., min_length=2, max_length=60)
+
+
+class PullRequest(BaseModel):
+    names: list[str] = Field(default_factory=list, max_length=80)
 
 
 def _company(db: Session, ticker: str) -> dict:
@@ -38,10 +56,13 @@ def _company(db: Session, ticker: str) -> dict:
     return company
 
 
-def _window_articles(db: Session, start: date, end: date) -> list:
-    """Every article published between two days. The check must not depend on how recent the news is."""
+def _window_articles(db: Session, start: date, end: date, outlets: Optional[list] = None) -> list:
+    """Every article published between two days, from the chosen outlets when a choice was made."""
+    query = db.query(NewsArticle)
+    if outlets is not None:
+        query = query.filter(NewsArticle.source.in_(outlets))
     rows = (
-        db.query(NewsArticle)
+        query
         .filter(NewsArticle.published_at >= datetime.combine(start, time.min))
         .filter(NewsArticle.published_at < datetime.combine(end + timedelta(days=1), time.min))
         .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
@@ -137,6 +158,81 @@ def pipeline(db: Session = Depends(get_db)):
     }
 
 
+def _all_feeds(db: Session) -> list:
+    """Feeds set in the code plus feeds added from the web page."""
+    return list(get_configured_sources()) + custom_sources(db)
+
+
+def _must_be_editable() -> None:
+    if not editable():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="เพิ่มแหล่งข่าวและสั่งดึงข่าวทำได้เฉพาะตอนรันในเครื่องของทีม")
+
+
+@router.get("/tiny/sources")
+def list_sources(db: Session = Depends(get_db)):
+    """Every news source: the feeds the system pulls, and any outlet that already has articles stored."""
+    stored = {row["source"]: row for row in _news_inventory(db)["by_outlet"]}
+    custom = {source.name for source in custom_sources(db)}
+    sources, seen = [], set()
+    for feed in _all_feeds(db):
+        have = stored.get(feed.name, {})
+        seen.add(feed.name)
+        sources.append({"name": feed.name, "site": site_of(feed.url) or have.get("site"), "has_feed": bool(feed.url),
+                        "pulling": bool(getattr(feed, "enabled", True) and feed.url), "custom": feed.name in custom,
+                        "articles": have.get("articles", 0), "first_day": have.get("first_day"),
+                        "last_day": have.get("last_day")})
+    for name, have in stored.items():          # outlets with stored news but no feed in the list
+        if name not in seen:
+            sources.append({"name": name, "site": have.get("site"), "has_feed": False, "pulling": False, "custom": False,
+                            "articles": have["articles"], "first_day": have["first_day"], "last_day": have["last_day"]})
+    sources.sort(key=lambda source: (-source["articles"], source["name"]))
+    return {"editable": editable(), "sources": sources}
+
+
+@router.post("/tiny/sources/preview")
+def preview_source(body: FeedAddress):
+    """Read a feed once and say what it holds. Nothing is saved."""
+    _must_be_editable()
+    try:
+        return preview(body.url)
+    except FeedProblem as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/tiny/sources", status_code=status.HTTP_201_CREATED)
+def add_source(body: NewFeed, db: Session = Depends(get_db)):
+    _must_be_editable()
+    try:
+        found = add_custom(db, body.name, body.url, {feed.name for feed in get_configured_sources()})
+    except FeedProblem as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return {"name": " ".join(body.name.split()), **found}
+
+
+@router.delete("/tiny/sources/{name}")
+def delete_source(name: str, db: Session = Depends(get_db)):
+    """Remove a feed that was added from the web page. Its stored articles stay."""
+    _must_be_editable()
+    if not remove_custom(db, name):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบแหล่งนี้ในรายการที่เพิ่มเอง")
+    return {"removed": name}
+
+
+@router.post("/tiny/sources/pull")
+def pull_sources(body: PullRequest, db: Session = Depends(get_db)):
+    """Pull the newest items from the chosen feeds now."""
+    _must_be_editable()
+    chosen = [feed for feed in _all_feeds(db) if feed.name in set(body.names)]
+    if not chosen:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="ยังไม่ได้เลือกแหล่งที่มีที่อยู่ให้ดึง")
+    stats = ingest_articles(db, sources=chosen)
+    return {"ingested": stats.get("ingested", 0), "skipped_duplicate": stats.get("skipped_duplicate", 0),
+            "sources": [{"name": r.get("name"), "ingested": r.get("ingested", 0), "skipped": r.get("skipped", 0),
+                         "parsed": r.get("parsed", 0), "status": r.get("final_status"), "error": r.get("error")}
+                        for r in stats.get("sources", [])]}
+
+
 @router.get("/tiny/reasons/{ticker}")
 def list_reasons(ticker: str, db: Session = Depends(get_db)):
     """Reasons the user can pick when recording why they bought this stock."""
@@ -153,9 +249,10 @@ def check(request: ThesisCheckRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail="as_of must be after bought_on")
     try:
-        articles = _window_articles(db, request.bought_on, as_of)
+        articles = _window_articles(db, request.bought_on, as_of, request.outlets)
         return check_thesis(company, request.bought_on, as_of, request.reason_ids,
                             request.drop_threshold_pct, articles,
-                            total_articles=db.query(func.count(NewsArticle.id)).scalar())
+                            total_articles=db.query(func.count(NewsArticle.id)).scalar(),
+                            chosen_outlets=None if request.outlets is None else len(request.outlets))
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

@@ -11,7 +11,9 @@ import {
   type CheckResult,
   type Demo,
   type DemoStock,
+  type FeedPreview,
   type Inventory,
+  type PullResult,
   type Note,
   type NotedReason,
   type ReasonOption,
@@ -20,6 +22,8 @@ import {
 
 const THRESHOLDS = [10, 15, 20];
 const AUTO_BEAT_MS = 1300;
+/** Which news sources this browser's checks use. null means every source. */
+const OUTLETS_KEY = "tiny.outlets";
 const SIMULATED_NOTE = "LINE บัญชี Trinity และผู้แนะนำการลงทุน เป็นของจำลองในต้นแบบนี้";
 
 type Step = "stock" | "bought" | "reasons" | "rule" | "saved" | "checking" | "checked";
@@ -217,6 +221,12 @@ export function CheckCard({ note, result, onHandoff }: { note: Note; result: Che
         <DataPill mode={result.data_mode} />
       </header>
 
+      <div className="tn-summary">
+        <p>{result.summary.move}</p>
+        <p>{result.summary.reasons}</p>
+        <p className="tn-fine">{result.summary.note}</p>
+      </div>
+
       <section>
         <h4>เหตุผลที่คุณจดไว้</h4>
         <ul className="tn-reasons">
@@ -360,6 +370,7 @@ function Chat({
   const [note, setNote] = useState<Note | null>(null);
   const [asOf, setAsOf] = useState("");
   const [, setLast] = useStored<LastCheck | null>("tiny.lastCheck", null);
+  const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
   const startedAt = useRef(0);
   const nextId = useRef(OPENING.length + 1);
   const lastRef = useRef<HTMLDivElement>(null);
@@ -453,8 +464,16 @@ function Chat({
 
   function confirmReasons() {
     if (!picked.length) return;
+    // Saying back what will be watched makes each reason something that can turn out wrong.
+    const watch = picked
+      .map((reason) => {
+        const option = options?.find((o) => o.id === reason.id);
+        return option ? `${reason.text}: ${option.how_checked}` : `${reason.text}: ไทนี่เก็บไว้ตามที่พิมพ์ ยังเช็กให้ไม่ได้`;
+      })
+      .join(" / ");
     push(
       { from: "me", kind: "text", text: picked.map((r) => r.text).join(" กับ ") },
+      { from: "tiny", kind: "text", text: "จดแล้ว วันที่ราคาลง ไทนี่จะเอาแต่ละข้อมาเทียบกับข้อมูลแบบนี้", sub: watch },
       { from: "tiny", kind: "text", text: "ให้ไทนี่กลับมาเช็กเมื่อราคาลงเกินเท่าไร นับจากวันที่ซื้อ" },
     );
     setStep("rule");
@@ -503,7 +522,7 @@ function Chat({
     setStep("checking");
     timed(
       "POST /api/tiny/check",
-      () => tinyApi.check(note, asOf),
+      () => tinyApi.check(note, asOf, outlets),
       (result) => `ราคา${movedPct(result.rule.change_pct)} ทำครบ ${result.trace.length} ขั้น`,
     )
       .then((result) => {
@@ -900,6 +919,7 @@ export function Sources({ inventory }: { inventory: Inventory }) {
 }
 
 function BehindPanel({ inventory, behind, calls }: { inventory: Inventory | null; behind: Behind; calls: Call[] }) {
+  const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
   const trace = behind.result?.trace;
   const waiting = behind.step === "checking" ? "กำลังทำ" : "รอการเช็ก";
   const sources = inventory?.sources;
@@ -929,7 +949,7 @@ function BehindPanel({ inventory, behind, calls }: { inventory: Inventory | null
               <span>
                 {sources.news.articles} ข่าว จาก {sources.news.outlets} สำนัก {dayRange(sources.news.first_day, sources.news.last_day)}
               </span>
-              <a href="#/how">ดูที่มา</a>
+              <a href="#/how">{outlets ? `ใช้ ${outlets.length} แหล่ง เปลี่ยนได้` : "เลือกแหล่งข่าว"}</a>
             </li>
             <li>
               <span>หมวดธุรกิจ</span>
@@ -1011,6 +1031,192 @@ function BehindPanel({ inventory, behind, calls }: { inventory: Inventory | null
   );
 }
 
+/* ------------------------------------------------------------------ news sources */
+
+function SourcePicker() {
+  const [state, reload] = useLoad(() => tinyApi.sources(), []);
+  const [chosen, setChosen] = useStored<string[] | null>(OUTLETS_KEY, null);
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState<"" | "preview" | "add" | "pull">("");
+  const [found, setFound] = useState<FeedPreview | null>(null);
+  const [pulled, setPulled] = useState<PullResult | null>(null);
+  const [problem, setProblem] = useState("");
+
+  if (state.status === "loading") return <p className="tn-fine">กำลังอ่านรายชื่อแหล่งข่าว</p>;
+  if (state.status === "error") return <p className="tn-fine">อ่านรายชื่อแหล่งข่าวไม่ได้ ลองเปิดหน้านี้ใหม่</p>;
+  const { sources, editable } = state.data;
+  const all = sources.map((source) => source.name);
+  const used = chosen ?? all;
+
+  function toggle(target: string) {
+    const next = used.includes(target) ? used.filter((n) => n !== target) : [...used, target];
+    setChosen(next.length === all.length ? null : next);
+  }
+
+  /** Run one team-only action, showing the backend's own words when it refuses. */
+  function run(kind: "preview" | "add" | "pull", action: () => Promise<void>) {
+    setBusy(kind);
+    setProblem("");
+    action()
+      .catch((error: Error) => setProblem(/^\d+$/.test(error.message) ? "ทำไม่สำเร็จ ลองอีกครั้ง" : error.message))
+      .finally(() => setBusy(""));
+  }
+
+  const pullable = sources.filter((source) => source.pulling && used.includes(source.name)).map((source) => source.name);
+
+  return (
+    <div className="tn-stack">
+      <p className="tn-fine">
+        ติ๊กแหล่งที่อยากให้ไทนี่ใช้ตอนเช็ก ตอนนี้ใช้ {used.length} จาก {all.length} แหล่ง ตัวเลือกนี้เก็บในเบราว์เซอร์ของคุณ และมีผลกับการเช็กครั้งถัดไป
+      </p>
+      <div className="tn-row">
+        <button type="button" className="tn-btn tn-btn-ghost" disabled={chosen === null} onClick={() => setChosen(null)}>
+          ใช้ทุกแหล่ง
+        </button>
+        <button type="button" className="tn-btn tn-btn-ghost" disabled={used.length === 0} onClick={() => setChosen([])}>
+          ไม่ใช้สักแหล่ง
+        </button>
+      </div>
+
+      <div className="tn-table-wrap">
+        <table className="tn-table">
+          <thead>
+            <tr>
+              <th>ใช้</th>
+              <th>แหล่งข่าว</th>
+              <th>เว็บต้นทาง</th>
+              <th>ข่าวที่เก็บไว้</th>
+              <th>ช่วงวันที่ของข่าว</th>
+              <th>ดึงอัตโนมัติ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sources.map((source) => (
+              <tr key={source.name}>
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={`ใช้ข่าวจาก ${source.name}`}
+                    checked={used.includes(source.name)}
+                    onChange={() => toggle(source.name)}
+                  />
+                </td>
+                <td>
+                  {source.name}
+                  {source.custom ? <span className="tn-pill tn-pill-quiet">เพิ่มเอง</span> : null}
+                </td>
+                <td>{source.site ?? "ไม่ได้บันทึก"}</td>
+                <td>{source.articles}</td>
+                <td>{dayRange(source.first_day, source.last_day)}</td>
+                <td>
+                  {source.pulling ? "ดึงจาก RSS" : "ไม่ได้ดึง"}
+                  {source.custom && editable ? (
+                    <button
+                      type="button"
+                      className="tn-linkbtn"
+                      onClick={() => run("add", () => tinyApi.removeSource(source.name).then(() => reload()))}
+                    >
+                      เอาออก
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {editable ? (
+        <div className="tn-stack">
+          <h3>เพิ่มแหล่งข่าวใหม่</h3>
+          <div className="tn-row">
+            <label className="tn-field">
+              <span>ชื่อแหล่ง</span>
+              <input type="text" value={name} maxLength={60} placeholder="เช่น ข่าวหุ้น ก" onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label className="tn-field tn-field-grow">
+              <span>ที่อยู่ RSS หรือ Atom (ขึ้นต้นด้วย https://)</span>
+              <input
+                type="url"
+                value={url}
+                maxLength={500}
+                placeholder="https://"
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setFound(null);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="tn-btn tn-btn-ghost"
+              disabled={!url.trim() || busy !== ""}
+              onClick={() => run("preview", () => tinyApi.previewSource(url).then(setFound))}
+            >
+              {busy === "preview" ? "กำลังลองดึง" : "ลองดึงก่อน"}
+            </button>
+            <button
+              type="button"
+              className="tn-btn tn-btn-primary"
+              disabled={!found || name.trim().length < 2 || busy !== ""}
+              onClick={() =>
+                run("add", () =>
+                  tinyApi.addSource(name, url).then(() => {
+                    setName("");
+                    setUrl("");
+                    setFound(null);
+                    reload();
+                  }),
+                )
+              }
+            >
+              เพิ่มแหล่งนี้
+            </button>
+          </div>
+          {found ? (
+            <p className="tn-fine">
+              อ่านได้ {found.items} ข่าว {dayRange(found.oldest, found.newest)} เช่น {found.samples.join(" / ")}
+            </p>
+          ) : null}
+
+          <div className="tn-row">
+            <button
+              type="button"
+              className="tn-btn tn-btn-ghost"
+              disabled={!pullable.length || busy !== ""}
+              onClick={() =>
+                run("pull", () =>
+                  tinyApi.pullSources(pullable).then((result) => {
+                    setPulled(result);
+                    reload();
+                  }),
+                )
+              }
+            >
+              {busy === "pull" ? "กำลังดึงข่าว" : `ดึงข่าวล่าสุดจาก ${pullable.length} แหล่งที่ติ๊ก`}
+            </button>
+          </div>
+          {pulled ? (
+            <p className="tn-fine">
+              ได้ข่าวใหม่ {pulled.ingested} ข่าว ข้ามข่าวซ้ำ {pulled.skipped_duplicate} ข่าว{" "}
+              {pulled.sources.filter((r) => r.error).length ? `ดึงไม่สำเร็จ ${pulled.sources.filter((r) => r.error).length} แหล่ง` : ""}
+            </p>
+          ) : null}
+          <p className="tn-fine">RSS ให้เฉพาะข่าวล่าสุดของแต่ละแหล่ง ข่าวย้อนหลังของปี 67 ถึง 68 ต้องเพิ่มด้วยวิธีอื่น</p>
+        </div>
+      ) : (
+        <p className="tn-fine">การเพิ่มแหล่งใหม่และการสั่งดึงข่าวเปิดเฉพาะตอนรันในเครื่องของทีม ลิงก์นี้เลือกได้ว่าจะใช้แหล่งไหน</p>
+      )}
+      {problem ? (
+        <p className="tn-problem" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ pages */
 
 function LoadGate({ children }: { children: (demo: Demo) => ReactNode }) {
@@ -1086,12 +1292,13 @@ function NoteItem({ note, stock, onRemove }: { note: Note; stock?: DemoStock; on
   const preset = stock && stock.window.end > note.bought_on ? stock.window.end : "";
   const [asOf, setAsOf] = useState(preset);
   const [state, setState] = useState<{ status: "idle" | "loading" | "error" } | { status: "ready"; result: CheckResult }>({ status: "idle" });
+  const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
 
   function run() {
     if (!asOf || asOf <= note.bought_on) return;
     setState({ status: "loading" });
     tinyApi
-      .check(note, asOf)
+      .check(note, asOf, outlets)
       .then((result) => setState({ status: "ready", result }))
       .catch(() => setState({ status: "error" }));
   }
@@ -1244,38 +1451,9 @@ export function TinyHowPage() {
       </div>
 
       <section className="tn-panel">
-        <h2>ข่าวมาจากไหน</h2>
-        {inventory.status === "ready" ? (
-          <>
-            <p className="tn-fine">{inventory.data.sources.news.how}</p>
-            <div className="tn-table-wrap">
-              <table className="tn-table">
-                <thead>
-                  <tr>
-                    <th>สำนัก</th>
-                    <th>เว็บต้นทาง</th>
-                    <th>จำนวนข่าว</th>
-                    <th>ช่วงวันที่ของข่าว</th>
-                    <th>เช็กล่าสุด</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {inventory.data.sources.news.by_outlet.map((outlet) => (
-                    <tr key={outlet.source}>
-                      <td>{outlet.source}</td>
-                      <td>{outlet.feed_host ?? outlet.site ?? "ไม่ได้บันทึก"}</td>
-                      <td>{outlet.articles}</td>
-                      <td>{dayRange(outlet.first_day, outlet.last_day)}</td>
-                      <td>{outlet.last_checked ? thaiDate(outlet.last_checked) : "ไม่ได้บันทึก"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : (
-          <p className="tn-fine">กำลังนับข้อมูลที่มี</p>
-        )}
+        <h2>ข่าวมาจากไหน และจะใช้แหล่งไหน</h2>
+        {inventory.status === "ready" ? <p className="tn-fine">{inventory.data.sources.news.how}</p> : null}
+        <SourcePicker />
       </section>
 
       <section className="tn-panel">

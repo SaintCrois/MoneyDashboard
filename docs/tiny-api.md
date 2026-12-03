@@ -109,3 +109,11 @@ curl -s localhost:8000/api/tiny/reasons/AOT
 curl -s -X POST localhost:8000/api/tiny/check -H 'content-type: application/json' \
   -d '{"ticker":"AOT","bought_on":"2026-06-01","as_of":"2026-11-30","reason_ids":["dividend","business:tourism"],"drop_threshold_pct":15}'
 ```
+
+## แหล่งข่าว
+
+- `GET /api/tiny/sources` รายชื่อแหล่งข่าวทั้งหมด พร้อมเว็บต้นทาง จำนวนข่าวที่เก็บไว้ และช่วงวันที่
+- `POST /api/tiny/check` รับ `outlets` เป็นรายชื่อแหล่งที่จะใช้ในการเช็กครั้งนั้น ถ้าไม่ส่งมาคือใช้ทุกแหล่ง หน้าเว็บเก็บตัวเลือกนี้ไว้ในเบราว์เซอร์ของผู้ใช้
+- `POST /api/tiny/sources/preview`, `POST /api/tiny/sources`, `DELETE /api/tiny/sources/{name}` และ `POST /api/tiny/sources/pull` ใช้ลองดึง เพิ่ม เอาออก และสั่งดึงข่าว ทำงานเฉพาะเมื่อตั้ง `TINY_SOURCES_EDITABLE=1` ซึ่งให้ตั้งเฉพาะตอนรันในเครื่องของทีม เพราะเป็นการให้เซิร์ฟเวอร์ไปเปิดที่อยู่ที่มีคนพิมพ์เข้ามา ระบบรับเฉพาะที่อยู่ https บนอินเทอร์เน็ตสาธารณะ
+- บน macOS ถ้าดึง RSS ไม่ได้ ให้รันด้วย `SSL_CERT_FILE="$(python -m certifi)"` ตามที่เขียนไว้ใน `web/README.md`
+- `GET /api/tiny/pipeline` กับ `GET /api/tiny/demo` ใช้แสดงข้อมูลที่ระบบอ่าน และหุ้นที่ใช้สาธิต

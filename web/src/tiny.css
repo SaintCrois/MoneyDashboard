@@ -1340,6 +1340,57 @@
   border-bottom: 0;
 }
 
+/* ---------- Card summary, source picker ---------- */
+
+.tn-summary {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-sm);
+  border-radius: var(--radius-tile);
+  background: var(--color-thread);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--leading-ui);
+}
+.tn-summary .tn-fine {
+  font-weight: 400;
+}
+
+.tn-table input[type="checkbox"] {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--color-accent);
+}
+.tn-table .tn-pill {
+  margin-inline-start: var(--space-xs);
+}
+.tn-linkbtn {
+  margin-inline-start: var(--space-xs);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-strong);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.tn-linkbtn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.tn-problem {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-soft-ink);
+  font-size: var(--text-sm);
+}
+.tn-stack h3 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
 /* ---------- Logo: the mascot sits in the middle of its tile ---------- */
 
 .brand-mark {

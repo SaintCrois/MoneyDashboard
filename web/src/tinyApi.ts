@@ -74,6 +74,7 @@ export interface CheckResult {
   data_mode: "mock" | "real";
   rule: { type: string; threshold_pct: number; change_pct: number; hit: boolean };
   reasons: CheckedReason[];
+  summary: { move: string; reasons: string; note: string };
   evidence: {
     relevance: { news: NewsRef[]; count: number; meaning: string };
     potential_impact: {
@@ -126,6 +127,31 @@ export interface Inventory {
   storage: string;
 }
 
+/** One news source: a feed the system pulls, or an outlet that already has stored articles. */
+export interface SourceRow {
+  name: string;
+  site: string | null;
+  has_feed: boolean;
+  pulling: boolean;
+  custom: boolean;
+  articles: number;
+  first_day: string | null;
+  last_day: string | null;
+}
+
+export interface FeedPreview {
+  items: number;
+  oldest: string | null;
+  newest: string | null;
+  samples: string[];
+}
+
+export interface PullResult {
+  ingested: number;
+  skipped_duplicate: number;
+  sources: { name: string; ingested: number; skipped: number; parsed: number; status: string; error: string | null }[];
+}
+
 /** A reason the user recorded: an option from the list, or text they typed. */
 export interface NotedReason {
   id: string;
@@ -147,9 +173,16 @@ export interface Note {
 }
 
 async function json<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(String(res.status));
+  if (!res.ok) {
+    // The backend explains a refusal in plain words; pass that on to the screen.
+    const detail = await res.json().then((body) => body?.detail, () => null);
+    throw new Error(typeof detail === "string" ? detail : String(res.status));
+  }
   return res.json() as Promise<T>;
 }
+
+const post = (path: string, body: unknown) =>
+  fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export const tinyApi = {
   demo: () => fetch("/api/tiny/demo").then((r) => json<Demo>(r)),
@@ -158,18 +191,22 @@ export const tinyApi = {
     fetch(`/api/tiny/reasons/${encodeURIComponent(ticker)}`).then((r) =>
       json<{ ticker: string; company: string; reasons: ReasonOption[] }>(r),
     ),
-  check: (note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold">, asOf: string) =>
-    fetch("/api/tiny/check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ticker: note.ticker,
-        bought_on: note.bought_on,
-        as_of: asOf,
-        reason_ids: note.reasons.map((r) => r.id),
-        drop_threshold_pct: note.threshold,
-      }),
+  /** `outlets` limits the news to the sources the visitor chose; null uses every source. */
+  check: (note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold">, asOf: string, outlets: string[] | null = null) =>
+    post("/api/tiny/check", {
+      ticker: note.ticker,
+      bought_on: note.bought_on,
+      as_of: asOf,
+      reason_ids: note.reasons.map((r) => r.id),
+      drop_threshold_pct: note.threshold,
+      outlets,
     }).then((r) => json<CheckResult>(r)),
+  sources: () => fetch("/api/tiny/sources").then((r) => json<{ editable: boolean; sources: SourceRow[] }>(r)),
+  previewSource: (url: string) => post("/api/tiny/sources/preview", { url }).then((r) => json<FeedPreview>(r)),
+  addSource: (name: string, url: string) => post("/api/tiny/sources", { name, url }).then((r) => json<FeedPreview & { name: string }>(r)),
+  removeSource: (name: string) =>
+    fetch(`/api/tiny/sources/${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) => json<{ removed: string }>(r)),
+  pullSources: (names: string[]) => post("/api/tiny/sources/pull", { names }).then((r) => json<PullResult>(r)),
 };
 
 const MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
