@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services.tiny_service import (  # noqa: E402
     DISCLAIMER,
     STATUS_LABELS,
+    apply_ai,
     check_thesis,
     reason_options,
     typed_reason_id,
@@ -233,3 +234,31 @@ def test_trace_says_when_the_visitor_limited_the_outlets(price_file):
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, ARTICLES, path=price_file,
                           total_articles=50, chosen_outlets=3)
     assert result["trace"][3]["input"] == "ข่าวทั้งหมด 50 ข่าว ผู้ใช้เลือกใช้ 3 แหล่ง"
+
+
+def test_ai_result_is_attached_and_logged_without_touching_computed_parts(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["business:tourism"], 15, ARTICLES, path=price_file)
+    before = (result["rule"], result["evidence"]["market"]["stock_pct"], [r["status"] for r in result["reasons"]])
+    ai = {"connected": True, "model": "stand-in", "items": [{"article_id": 1}], "dropped": {"มีตัวเลขที่ไม่ได้อยู่ในข่าว": 2},
+          "read": {"articles": 2, "reasons": 1}, "usage": {}}
+    apply_ai(result, ai)
+    step = result["trace"][6]
+    assert step["source"] == "โมเดล stand-in" and "ไม่ส่งราคา" in step["input"]
+    assert step["output"] == "ได้ข้อความที่ผ่านการตรวจ 1 ข้อ ตัดออก 2 ข้อ (มีตัวเลขที่ไม่ได้อยู่ในข่าว)"
+    assert not any("ยังไม่ได้ใช้ AI" in limit for limit in result["limits"])
+    assert before == (result["rule"], result["evidence"]["market"]["stock_pct"], [r["status"] for r in result["reasons"]])
+
+
+def test_without_a_model_the_log_still_says_the_ai_step_did_not_run(price_file):
+    result = apply_ai(check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, [], path=price_file), {"connected": False})
+    assert "ยังไม่ทำงาน" in result["trace"][6]["output"] and result["ai"] == {"connected": False}
+
+
+def test_a_reason_the_model_tied_news_to_is_marked_as_having_something_to_read(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["business:tourism", "dividend", "typed:เพื่อนบอก"], 15, [], path=price_file)
+    assert [r["status"] for r in result["reasons"]] == ["no_data", "changed", "uncheckable"]
+    ai = {"connected": True, "model": "m", "dropped": {}, "read": {"articles": 3, "reasons": 3}, "usage": {},
+          "items": [{"reason_id": "business:tourism"}, {"reason_id": "dividend"}, {"reason_id": "typed:เพื่อนบอก"}]}
+    apply_ai(result, ai)
+    assert [r["status"] for r in result["reasons"]] == ["review", "changed", "review"]   # the figure-based one is untouched
+    assert result["summary"]["reasons"] == "เหตุผลที่จด 3 ข้อ: พบข้อมูลที่ต่างจากวันที่ซื้อ 1 ข้อ มีข่าวให้อ่านเอง 2 ข้อ"

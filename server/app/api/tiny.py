@@ -21,7 +21,8 @@ from app.services.keyword_insight import rank_news
 from app.services.news_import import RowProblem, import_rows, parse_csv
 from app.services.news_service import ingest_articles
 from app.services.news_sources import get_configured_sources
-from app.services.tiny_service import PriceDataUnavailable, check_thesis, reason_options
+from app.services.tiny_ai import MAX_ARTICLES, gemini_from_env, match_reason, read_news
+from app.services.tiny_service import PriceDataUnavailable, apply_ai, check_thesis, reason_options
 from app.services.tiny_sources import (FeedProblem, add_custom, custom_sources, editable, preview, remove_custom,
                                        site_of)
 
@@ -177,7 +178,10 @@ def pipeline(db: Session = Depends(get_db)):
             "sectors": sector_inventory(),
             "companies": len(_companies(db)),
         },
-        "ai": {"connected": False, "note": "ยังไม่ได้ต่อ AI ตอนนี้ทุกผลมาจากการคำนวณของโค้ด"},
+        "ai": ({"connected": True, "model": getattr(gemini_from_env(), "name", None),
+                "note": "AI อ่านเฉพาะข้อความข่าวกับเหตุผล ทุกคำตอบถูกตรวจก่อนแสดง ตัวเลขทั้งหมดมาจากโค้ด"}
+               if gemini_from_env() else
+               {"connected": False, "model": None, "note": "ยังไม่ได้ต่อ AI ตอนนี้ทุกผลมาจากการคำนวณของโค้ด"}),
         "storage": "สิ่งที่ผู้ใช้จดอยู่ในเบราว์เซอร์ของผู้ใช้ เซิร์ฟเวอร์รับมาเช็กแล้วไม่เก็บไว้",
     }
 
@@ -294,9 +298,36 @@ def check(request: ThesisCheckRequest, db: Session = Depends(get_db)):
                             detail="as_of must be after bought_on")
     try:
         articles = _window_articles(db, request.bought_on, as_of, request.outlets)
-        return check_thesis(company, request.bought_on, as_of, request.reason_ids,
-                            request.drop_threshold_pct, articles,
-                            total_articles=db.query(func.count(NewsArticle.id)).scalar(),
-                            chosen_outlets=None if request.outlets is None else len(request.outlets))
+        result = check_thesis(company, request.bought_on, as_of, request.reason_ids,
+                              request.drop_threshold_pct, articles,
+                              total_articles=db.query(func.count(NewsArticle.id)).scalar(),
+                              chosen_outlets=None if request.outlets is None else len(request.outlets))
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    # The model reads only the news that the keyword matcher tied to this company, and only
+    # their text. Prices and every computed figure stay with the code above.
+    model = gemini_from_env()
+    if model is None:
+        return apply_ai(result, {"connected": False})
+    matched = [item["article"] for item in rank_news(company, articles, limit=MAX_ARTICLES, level="medium")]
+    news = [{"id": a["id"], "title": a["title"], "summary": a.get("summary"), "source": a["source"], "url": a["url"],
+             "published": a.get("published_at")} for a in matched]
+    reasons = [{"id": r["id"], "text": r["text"]} for r in result["reasons"]]
+    return apply_ai(result, read_news(reasons, news, model))
+
+
+class TypedReason(BaseModel):
+    ticker: str = Field(..., min_length=1, max_length=20)
+    text: str = Field(..., min_length=1, max_length=200)
+
+
+@router.post("/tiny/match")
+def match_typed_reason(body: TypedReason, db: Session = Depends(get_db)):
+    """Which checkable options a reason the user typed corresponds to. The user decides whether to use them."""
+    options = reason_options(_company(db, body.ticker))
+    model = gemini_from_env()
+    if model is None:
+        return {"connected": False, "options": []}
+    picked = match_reason(body.text, options, model)
+    return {"connected": True, "options": [o for o in options if o["id"] in picked]}

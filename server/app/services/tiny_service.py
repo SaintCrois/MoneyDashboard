@@ -225,6 +225,15 @@ def _move_parts(split) -> dict:
                       "method": "หุ้นตัวอื่นในกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด ไม่นับหุ้นตัวที่กำลังเช็ก ไม่ใช่ดัชนีหมวดของ SET"}}
 
 
+def _reasons_line(reasons: list) -> str:
+    """How many recorded reasons stand in each state, in one line."""
+    groups = [("changed", "พบข้อมูลที่ต่างจากวันที่ซื้อ"), ("same", "ยังไม่พบข้อมูลที่ขัด"),
+              ("review", "มีข่าวให้อ่านเอง"), ("no_data", "ยังไม่พบข้อมูล"), ("uncheckable", "ไทนี่ตรวจให้ไม่ได้")]
+    counted = [f"{label} {n} ข้อ" for status, label in groups
+               if (n := sum(1 for r in reasons if r["status"] == status))]
+    return f"เหตุผลที่จด {len(reasons)} ข้อ: " + " ".join(counted) if reasons else "ยังไม่ได้จดเหตุผล"
+
+
 def _summary(split, reasons: list) -> dict:
     """Two plain sentences for the top of the card: where the move came from, and how the
     recorded reasons stand against the data. They describe; they never say what to do."""
@@ -237,12 +246,7 @@ def _summary(split, reasons: list) -> dict:
             "company": "ส่วนที่ไม่ได้ขยับตามตลาดหรือกลุ่ม ซึ่งเป็นของตัวหุ้นเอง"}[biggest["key"]]
     move = (f"ราคา{'ลง' if stock < 0 else 'ขึ้น'} {abs(stock):.1f}% "
             f"ส่วนที่ใหญ่ที่สุดคือ{what} {biggest['pct']:+.1f}%")
-    groups = [("changed", "พบข้อมูลที่ต่างจากวันที่ซื้อ"), ("same", "ยังไม่พบข้อมูลที่ขัด"),
-              ("review", "มีข่าวให้อ่านเอง"), ("no_data", "ยังไม่พบข้อมูล"), ("uncheckable", "ไทนี่ตรวจให้ไม่ได้")]
-    counted = [f"{label} {n} ข้อ" for status, label in groups
-               if (n := sum(1 for r in reasons if r["status"] == status))]
-    reasons_line = f"เหตุผลที่จด {len(reasons)} ข้อ: " + " ".join(counted) if reasons else "ยังไม่ได้จดเหตุผล"
-    return {"move": move, "reasons": reasons_line,
+    return {"move": move, "reasons": _reasons_line(reasons),
             "note": "นี่คือตัวเลขจากข้อมูล ยังไม่ใช่ข้อสรุปว่าราคาลงเพราะอะไร และไทนี่ไม่บอกว่าควรทำอะไรต่อ"}
 
 def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named: int, related: int,
@@ -363,10 +367,46 @@ def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, 
             "ตัวเลขตลาดคิดจากหุ้นในไฟล์ราคา ไม่ใช่ดัชนี SET",
             ("ส่วนของกลุ่มคิดจากหุ้นกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ไม่ใช่ดัชนีหมวดของ SET และรายชื่อกลุ่มเป็นของวันที่ 3 ธ.ค. 2569"
              if split.group_return is not None else "ยังไม่ได้แยกส่วนของกลุ่มอุตสาหกรรมสำหรับหุ้นตัวนี้"),
-            "การจับคู่ข่าวใช้คำสำคัญ ยังไม่ได้ใช้ AI",
+            KEYWORD_LIMIT,
         ],
         "disclaimer": DISCLAIMER,
     }
 
 
-__all__ = ["reason_options", "check_thesis", "typed_reason_id", "PriceDataUnavailable", "CHANGE_THRESHOLD", "STATUS_LABELS"]
+KEYWORD_LIMIT = "การจับคู่ข่าวใช้คำสำคัญ ยังไม่ได้ใช้ AI"
+
+
+def apply_ai(result: dict, ai: dict) -> dict:
+    """Attach what the model read to a finished check and say so in the step log.
+
+    The code-computed parts of the result are never changed here.
+    """
+    result["ai"] = ai
+    if not ai.get("connected"):
+        return result
+    step = next(s for s in result["trace"] if s["by"] == "ai")
+    read = ai.get("read", {})
+    step["source"] = f"โมเดล {ai.get('model')}"
+    step["input"] = (f"ข่าว {read.get('articles', 0)} ชิ้น กับเหตุผล {read.get('reasons', 0)} ข้อ "
+                     "ส่งให้ AI เฉพาะข้อความข่าวกับเหตุผล ไม่ส่งราคา")
+    if ai.get("error"):
+        step["output"] = ai["error"]
+    else:
+        dropped = ai.get("dropped", {})
+        cut = f" ตัดออก {sum(dropped.values())} ข้อ ({', '.join(dropped)})" if dropped else ""
+        step["output"] = f"ได้ข้อความที่ผ่านการตรวจ {len(ai.get('items', []))} ข้อ{cut}"
+    # A reason the keyword search found nothing for, but the model tied a news item to,
+    # now has something to read. Reasons checked on figures keep the status the code gave them.
+    read_for = {item.get("reason_id") for item in ai.get("items", [])}
+    for reason in result["reasons"]:
+        if reason["id"] in read_for and reason["status"] in ("no_data", "uncheckable") and reason["kind"] != "metric":
+            reason["status"] = "review"
+            reason["status_label"] = STATUS_LABELS["review"]
+            reason["note"] = "AI พบข่าวที่เกี่ยวกับเหตุผลนี้ อ่านข่าวต้นทางประกอบก่อนเชื่อ"
+    result["summary"]["reasons"] = _reasons_line(result["reasons"])
+    result["limits"] = ["การจับคู่ข่าวกับบริษัทใช้คำสำคัญ ส่วน AI อ่านเฉพาะข่าวที่จับคู่ได้ และอาจอ่านผิดได้"
+                        if limit == KEYWORD_LIMIT else limit for limit in result["limits"]]
+    return result
+
+
+__all__ = ["apply_ai", "reason_options", "check_thesis", "typed_reason_id", "PriceDataUnavailable", "CHANGE_THRESHOLD", "STATUS_LABELS"]

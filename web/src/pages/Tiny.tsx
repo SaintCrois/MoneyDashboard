@@ -7,6 +7,7 @@ import {
   signedPct,
   thaiDate,
   tinyApi,
+  type AiItem,
   type CheckedReason,
   type CheckResult,
   type Demo,
@@ -101,7 +102,7 @@ function NewsLinks({ items }: { items: { id: number; title: string; source: stri
   );
 }
 
-function ReasonRow({ reason }: { reason: CheckedReason }) {
+function ReasonRow({ reason, read }: { reason: CheckedReason; read: AiItem[] }) {
   const isMetric = reason.kind === "metric";
   const ratio = (value: number) => `${value.toFixed(2)}${reason.ratio_unit === "%" ? "%" : ` ${reason.ratio_unit}`}`;
   return (
@@ -130,6 +131,25 @@ function ReasonRow({ reason }: { reason: CheckedReason }) {
         </details>
       ) : reason.note ? (
         <p className="tn-fine">{reason.note}</p>
+      ) : null}
+      {read.length ? (
+        <ul className="tn-ai">
+          {read.map((item) => (
+            <li key={item.article_id}>
+              <span className={`tn-pill ${item.relation === "contradicts" ? "tn-pill-flag" : item.relation === "supports" ? "tn-pill-ok" : "tn-pill-quiet"}`}>
+                AI อ่านแล้ว: {item.relation_label}
+              </span>
+              <span>{item.why}</span>
+              <a href={item.url} target="_blank" rel="noreferrer">
+                {item.title}
+                <ExternalLink aria-hidden size={13} />
+              </a>
+              <span className="tn-fine">
+                {item.source} {thaiDate(item.published)}
+              </span>
+            </li>
+          ))}
+        </ul>
       ) : null}
     </li>
   );
@@ -234,10 +254,15 @@ export function CheckCard({ note, result, onHandoff }: { note: Note; result: Che
         <h4>เหตุผลที่คุณจดไว้</h4>
         <ul className="tn-reasons">
           {result.reasons.map((reason) => (
-            <ReasonRow key={reason.id} reason={reason} />
+            <ReasonRow key={reason.id} reason={reason} read={(result.ai?.items ?? []).filter((item) => item.reason_id === reason.id)} />
           ))}
         </ul>
-        <p className="tn-fine">ข้อมูล ณ {thaiDate(result.period.end)}</p>
+        <p className="tn-fine">
+          ข้อมูล ณ {thaiDate(result.period.end)}{" "}
+          {result.ai?.connected
+            ? result.ai.error ?? "ข้อความจาก AI ถูกตรวจแล้วว่าไม่มีตัวเลขนอกข่าวและไม่มีคำแนะนำซื้อขาย"
+            : "ยังไม่ได้ต่อ AI ผลทั้งหมดมาจากการคำนวณของโค้ด"}
+        </p>
       </section>
 
       <section>
@@ -993,16 +1018,17 @@ function BehindPanel({ inventory, behind, calls }: { inventory: Inventory | null
             const done = trace?.[index];
             const isAi = index === PIPELINE.length - 1;
             const output = done ? (typeof done.output === "string" ? done.output : `เทียบแล้ว ${done.output.length} ข้อ`) : waiting;
+            const aiOff = isAi && !(behind.result ? behind.result.ai?.connected : inventory?.ai.connected);
             return (
-              <li key={name} className={done ? (isAi ? "is-ai" : "is-done") : "is-wait"}>
+              <li key={name} className={done ? (isAi && !behind.result?.ai?.connected ? "is-ai" : "is-done") : "is-wait"}>
                 <details>
                   <summary>
                     <span className="tn-trace-n">{index + 1}</span>
                     <span className="tn-flow-name">{name}</span>
-                    <span className="tn-flow-out">{isAi ? "AI ยังไม่ต่อ" : output}</span>
+                    <span className="tn-flow-out">{aiOff ? "AI ยังไม่ต่อ" : output}</span>
                   </summary>
                   <p>อ่านจาก {reads}</p>
-                  <p>{isAi ? "ขั้นนี้ยังไม่ทำงาน ผลทั้งหมดมาจากการคำนวณของโค้ด" : `ได้ผล: ${output}`}</p>
+                  <p>{aiOff ? "ขั้นนี้ยังไม่ทำงาน ผลทั้งหมดมาจากการคำนวณของโค้ด" : `ได้ผล: ${output}`}</p>
                 </details>
               </li>
             );
@@ -1549,6 +1575,7 @@ export function TinyHowPage() {
   const [last] = useStored<LastCheck | null>("tiny.lastCheck", null);
   const [notes] = useStored<Note[]>("tiny.notes", []);
   const average = useMemo(() => (notes.length ? Math.round(notes.reduce((sum, n) => sum + n.seconds, 0) / notes.length) : null), [notes]);
+  const aiOn = inventory.status === "ready" && inventory.data.ai.connected;
   return (
     <div className="tn">
       <header className="tn-head">
@@ -1572,9 +1599,11 @@ export function TinyHowPage() {
                 <div>
                   <h3>
                     {name}
-                    <span className={`tn-pill ${index === 6 ? "tn-pill-flag" : "tn-pill-quiet"}`}>{index === 6 ? "AI ยังไม่ต่อ" : "โค้ด"}</span>
+                    <span className={`tn-pill ${index === 6 && !aiOn ? "tn-pill-flag" : "tn-pill-quiet"}`}>
+                      {index === 6 ? (aiOn ? "AI" : "AI ยังไม่ต่อ") : "โค้ด"}
+                    </span>
                   </h3>
-                  <p className="tn-fine">{text}</p>
+                  <p className="tn-fine">{index === 6 && inventory.status === "ready" ? inventory.data.ai.note : text}</p>
                   <p className="tn-fine">อ่านจาก {reads}</p>
                 </div>
               </li>

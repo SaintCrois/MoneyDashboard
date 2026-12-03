@@ -69,6 +69,28 @@ export interface CheckedReason {
   news_count?: number;
 }
 
+/** One sentence a model wrote about one news item and one recorded reason, after the checks. */
+export interface AiItem {
+  article_id: number;
+  reason_id: string;
+  relation: "supports" | "contradicts" | "unclear";
+  relation_label: string;
+  why: string;
+  title: string;
+  source: string;
+  url: string;
+  published: string;
+}
+
+export interface AiRead {
+  connected: boolean;
+  model?: string;
+  items?: AiItem[];
+  dropped?: Record<string, number>;
+  read?: { articles: number; reasons: number };
+  error?: string;
+}
+
 export interface MovePart {
   key: "market" | "group" | "company";
   label: string;
@@ -112,6 +134,7 @@ export interface CheckResult {
     };
   };
   trace: TraceStep[];
+  ai: AiRead;
   limits: string[];
   disclaimer: string;
 }
@@ -140,7 +163,7 @@ export interface Inventory {
     sectors: { sectors: { code: string; name: string; stocks: number }[]; source: string | null; read_on: string | null };
     companies: number;
   };
-  ai: { connected: boolean; note: string };
+  ai: { connected: boolean; model: string | null; note: string };
   storage: string;
 }
 
