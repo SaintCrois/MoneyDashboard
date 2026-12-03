@@ -102,7 +102,23 @@ export interface CheckResult {
 export interface Inventory {
   sources: {
     prices: { mode: "mock" | "real"; stocks: number; first_day: string | null; last_day: string | null };
-    news: { articles: number; first_day: string | null; last_day: string | null; outlets: number };
+    news: {
+      articles: number;
+      first_day: string | null;
+      last_day: string | null;
+      outlets: number;
+      how: string;
+      by_outlet: {
+        source: string;
+        articles: number;
+        first_day: string | null;
+        last_day: string | null;
+        site: string | null;
+        feed_host: string | null;
+        last_checked: string | null;
+        duplicates_skipped: number | null;
+      }[];
+    };
     sectors: { sectors: { code: string; name: string; stocks: number }[]; source: string | null; read_on: string | null };
     companies: number;
   };

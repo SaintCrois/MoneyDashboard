@@ -152,7 +152,7 @@ def test_trace_lists_every_step_with_its_source_and_who_did_it(price_file):
     assert [step["step"] for step in trace] == list(range(1, len(trace) + 1))
     assert all(step["source"] and step["by"] in ("code", "ai") for step in trace)
     assert trace[0]["output"] == "มีราคา 2 วัน"
-    assert trace[3]["input"] == "ข่าวทั้งหมด 4 ข่าว" and trace[3]["output"] == "อยู่ในช่วงนี้ 3 ข่าว"
+    assert trace[3]["input"] == "ข่าวทั้งหมด 4 ข่าว" and trace[3]["output"] == "อยู่ในช่วงนี้ 3 ข่าว จาก 1 สำนัก (test)"
     assert [row["reason"] for row in trace[5]["output"]] == [r["text"] for r in result["reasons"]]
 
 
@@ -211,3 +211,9 @@ def test_a_missing_latest_pe_is_reported_as_a_change_to_look_into(tmp_path):
                                   "2026-06-01,BBB,1,10,10,100,10,1,10,3", "2026-06-30,BBB,1,10,10,100,10,1,10,3"])
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["cheap_pe"], 15, [], path=path)
     assert result["reasons"][0]["status"] == "changed" and "ติดลบ" in result["reasons"][0]["note"]
+
+
+def test_trace_reports_the_whole_news_store_when_given_only_the_window(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, ARTICLES[:2], path=price_file, total_articles=900)
+    assert result["trace"][3]["input"] == "ข่าวทั้งหมด 900 ข่าว"
+    assert result["trace"][3]["output"].startswith("อยู่ในช่วงนี้ 2 ข่าว จาก 1 สำนัก")

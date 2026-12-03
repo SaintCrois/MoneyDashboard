@@ -4,14 +4,17 @@ Nothing is stored on the server. The web app keeps each user's recorded reasons
 in their own browser and sends them here only to be checked.
 """
 
-from datetime import date
+from datetime import date, datetime, time, timedelta
+from urllib.parse import urlparse
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from app.api.insights import _companies, _pool
+from app.api.insights import _article_dict, _companies
+from app.models.news_article import NewsArticle
 from app.database import get_db
 from app.services.price_split_service import data_mode, price_inventory, sector_inventory, worst_window
 from app.services.tiny_service import PriceDataUnavailable, check_thesis, reason_options
@@ -33,6 +36,56 @@ def _company(db: Session, ticker: str) -> dict:
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Company {ticker} not found")
     return company
+
+
+def _window_articles(db: Session, start: date, end: date) -> list:
+    """Every article published between two days. The check must not depend on how recent the news is."""
+    rows = (
+        db.query(NewsArticle)
+        .filter(NewsArticle.published_at >= datetime.combine(start, time.min))
+        .filter(NewsArticle.published_at < datetime.combine(end + timedelta(days=1), time.min))
+        .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
+        .all()
+    )
+    return [_article_dict(a) for a in rows]
+
+
+def _news_inventory(db: Session) -> dict:
+    """Where the news came from: one row per outlet, with its feed host when the feed check was recorded."""
+    rows = (
+        db.query(NewsArticle.source, func.count(NewsArticle.id), func.min(NewsArticle.published_at),
+                 func.max(NewsArticle.published_at))
+        .group_by(NewsArticle.source)
+        .order_by(func.count(NewsArticle.id).desc())
+        .all()
+    )
+    feeds = {}
+    try:
+        for name, url, checked, duplicates in db.execute(text(
+                "SELECT source_name, feed_url, last_checked_at, duplicate_count FROM news_source_status")):
+            feeds[name] = {"feed_host": urlparse(url or "").netloc or None,
+                           "last_checked": checked.date().isoformat() if checked else None,
+                           "duplicates_skipped": duplicates}
+    except Exception:  # the status table is optional; without it we still report the outlets
+        db.rollback()
+    # The site each outlet's article links point to, for outlets with no recorded feed.
+    hosts: dict = {}
+    for source, url in db.query(NewsArticle.source, NewsArticle.url):
+        host = urlparse(url or "").netloc.removeprefix("www.")
+        if host:
+            hosts.setdefault(source, {}).setdefault(host, 0)
+            hosts[source][host] += 1
+    site = {source: max(counts, key=counts.get) for source, counts in hosts.items()}
+    outlets = [{"source": source, "articles": count, "site": site.get(source),
+                "first_day": first.date().isoformat() if first else None,
+                "last_day": last.date().isoformat() if last else None,
+                **feeds.get(source, {"feed_host": None, "last_checked": None, "duplicates_skipped": None})}
+               for source, count, first, last in rows]
+    days = [d for o in outlets for d in (o["first_day"], o["last_day"]) if d]
+    return {"articles": sum(o["articles"] for o in outlets), "outlets": len(outlets),
+            "first_day": min(days) if days else None, "last_day": max(days) if days else None,
+            "by_outlet": outlets,
+            "how": "ดึงจาก RSS ของแต่ละสำนัก ข่าวที่ลิงก์ซ้ำกันถูกข้าม แล้วเก็บหัวข้อ สรุป วันที่ สำนัก และลิงก์ต้นทาง"}
 
 
 # Stocks offered in the demo, in the order shown. Chosen with the organisers' advice to
@@ -72,13 +125,10 @@ def pipeline(db: Session = Depends(get_db)):
         prices = price_inventory()
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    pool = _pool(db)
-    days = sorted(day for day in ((article.get("published_at") or "")[:10] for article in pool) if day)
     return {
         "sources": {
             "prices": prices,
-            "news": {"articles": len(pool), "first_day": days[0] if days else None, "last_day": days[-1] if days else None,
-                     "outlets": len({article.get("source") for article in pool if article.get("source")})},
+            "news": _news_inventory(db),
             "sectors": sector_inventory(),
             "companies": len(_companies(db)),
         },
@@ -103,7 +153,9 @@ def check(request: ThesisCheckRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail="as_of must be after bought_on")
     try:
+        articles = _window_articles(db, request.bought_on, as_of)
         return check_thesis(company, request.bought_on, as_of, request.reason_ids,
-                            request.drop_threshold_pct, _pool(db))
+                            request.drop_threshold_pct, articles,
+                            total_articles=db.query(func.count(NewsArticle.id)).scalar())
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

@@ -68,63 +68,6 @@
   stroke: var(--color-note-rule);
 }
 
-/* ---------- Night band on the first screen ---------- */
-
-.tn-intro {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-md);
-  align-items: center;
-  padding: var(--space-lg);
-  border-radius: var(--radius-card);
-  color: var(--color-on-night);
-  background-color: var(--color-night);
-  background-image:
-    radial-gradient(34rem 20rem at 100% 0%, var(--color-night-bloom-crimson), transparent 70%),
-    radial-gradient(30rem 20rem at 0% 100%, var(--color-night-bloom-navy), transparent 70%);
-}
-
-.tn-intro .mascot {
-  display: none;
-}
-
-.tn-intro h1 {
-  font-size: var(--text-display);
-  font-weight: 600;
-  color: var(--color-on-night);
-  margin-bottom: var(--space-sm);
-}
-
-.tn-intro h1 span {
-  display: inline-block;
-}
-
-.tn-intro h1 span:last-child {
-  color: var(--color-spark);
-}
-
-.tn-intro p {
-  max-width: 44rem;
-  color: var(--color-on-night-2);
-  line-height: var(--leading-body);
-  text-wrap: pretty;
-}
-
-.tn-intro .tn-intro-note {
-  margin-top: var(--space-sm);
-  font-size: var(--text-sm);
-}
-
-@container app (min-width: 40rem) {
-  .tn-intro {
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: var(--space-lg) var(--space-xl);
-  }
-  .tn-intro .mascot {
-    display: block;
-  }
-}
-
 /* ---------- Page heads and panels ---------- */
 
 .tn-head h1 {
@@ -198,11 +141,6 @@
   min-width: 0;
 }
 
-@container app (min-width: 60rem) {
-  .tn-layout {
-    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-  }
-}
 
 /* ---------- Pills, chips, buttons, fields ---------- */
 
@@ -421,7 +359,10 @@
   gap: var(--space-sm);
   padding: var(--space-md);
   background: var(--color-thread);
-  min-height: 14rem;
+  min-height: 0;
+  overflow-y: auto;
+  position: relative;
+  scrollbar-width: thin;
 }
 
 .tn-msg {
@@ -480,6 +421,8 @@
 }
 
 .tn-controls {
+  max-height: 17rem;
+  overflow-y: auto;
   padding: var(--space-sm) var(--space-md) var(--space-md);
   background: var(--color-surface);
   border-top: var(--rule-hair) solid var(--color-rule);
@@ -874,13 +817,72 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tn-msg {
-    animation-duration: 150ms;
-  }
+
+/* ---------- Home: one screen, two panes, nothing but the thread scrolls ---------- */
+
+.main.main-fill {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: var(--space-xs);
+}
+.main.main-fill .page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 78rem;
+}
+.main.main-fill .disclaimer {
+  display: none;
 }
 
-/* ---------- Behind the scenes ---------- */
+.tn-home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  height: 100%;
+  min-height: 0;
+}
+
+.tn-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-card);
+  color: var(--color-on-night);
+  background-color: var(--color-night);
+  background-image:
+    radial-gradient(30rem 12rem at 100% 0%, var(--color-night-bloom-crimson), transparent 70%),
+    radial-gradient(26rem 12rem at 0% 100%, var(--color-night-bloom-navy), transparent 70%);
+}
+.tn-strip > div {
+  min-width: 0;
+}
+.tn .tn-strip h1 {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-on-night);
+  text-wrap: balance;
+}
+/* Each half of the headline stays whole when the line wraps. */
+.tn-strip h1 span {
+  display: inline-block;
+}
+.tn-strip p {
+  display: none;
+  font-size: var(--text-xs);
+  color: var(--color-on-night-2);
+}
+
+@container app (min-width: 40rem) {
+  .tn .tn-strip h1 {
+    font-size: var(--text-lg);
+  }
+  .tn-strip p {
+    display: block;
+  }
+}
 
 .tn-switch {
   display: inline-grid;
@@ -889,10 +891,10 @@
   padding: var(--space-2xs);
   border-radius: var(--radius-pill);
   background: var(--color-track);
-  justify-self: start;
+  align-self: flex-start;
 }
 .tn-switch button {
-  min-height: var(--control-h);
+  min-height: 2.25rem;
   padding: 0 var(--space-md);
   border: 0;
   border-radius: var(--radius-pill);
@@ -914,7 +916,23 @@
   outline-offset: 2px;
 }
 
-/* Narrow: one view at a time. Wide: chat and the behind-the-scenes column side by side. */
+.tn-home .tn-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--space-md);
+}
+.tn-home .tn-chat,
+.tn-home .tn-side {
+  height: 100%;
+  min-height: 0;
+}
+.tn-home .tn-side {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* Narrow: one pane at a time. Wide: chat and the behind-the-scenes pane side by side. */
 .tn-layout[data-view="chat"] .tn-side,
 .tn-layout[data-view="behind"] .tn-chat {
   display: none;
@@ -924,85 +942,94 @@
   .tn-switch {
     display: none;
   }
-  .tn-layout[data-view] .tn-side {
-    display: grid;
-    position: sticky;
-    top: var(--space-xs);
-    max-height: calc(100dvh - var(--space-xl));
-    overflow-y: auto;
-    padding-bottom: var(--space-xs);
-  }
+  .tn-layout[data-view] .tn-side,
   .tn-layout[data-view] .tn-chat {
     display: grid;
   }
-  .tn-layout {
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  .tn-home .tn-layout {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   }
 }
 
+/* ---------- Behind the scenes ---------- */
+
+.tn-behind {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  scrollbar-width: thin;
+}
+.tn-behind > div {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
 .tn-behind h3 {
-  margin-top: var(--space-xs);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--color-neutral);
 }
 
-.tn-sources,
+.tn-lines,
 .tn-flow,
-.tn-calls {
+.tn-calls,
+.tn-sources,
+.tn-outs {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--space-xs);
 }
 
-.tn-sources li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-3xs) var(--space-xs);
-  align-items: baseline;
-  padding-top: var(--space-xs);
-  border-top: var(--rule-hair) solid var(--color-rule);
+.tn-lines {
+  gap: var(--space-3xs);
   font-size: var(--text-sm);
 }
-.tn-sources li:first-child {
-  padding-top: 0;
-  border-top: 0;
+.tn-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs) var(--space-xs);
 }
-.tn-sources span:not(.tn-pill) {
-  grid-column: 1 / -1;
-  grid-row: 2;
-}
-.tn-sources strong {
-  font-weight: 600;
-}
-.tn-sources span:not(.tn-pill) {
+.tn-lines li > span:first-child {
+  flex: none;
+  width: 5.5rem;
   color: var(--color-muted);
-  line-height: var(--leading-ui);
 }
 
 .tn-draft {
   display: grid;
-  grid-template-columns: minmax(0, 6rem) minmax(0, 1fr);
-  gap: var(--space-2xs) var(--space-sm);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-xs);
   margin: 0;
-  font-size: var(--text-sm);
+}
+.tn-draft > div {
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--radius-sm);
+  background: var(--color-thread);
+  min-width: 0;
 }
 .tn-draft dt {
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 .tn-draft dd {
   margin: 0;
-  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
+.tn-flow {
+  gap: var(--space-3xs);
+}
 .tn-flow li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-sm);
-  border-radius: var(--radius-tile);
+  border-radius: var(--radius-sm);
   background: var(--color-thread);
   transition: background-color var(--dur-short) var(--ease-out);
 }
@@ -1010,34 +1037,67 @@
   background: transparent;
   box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule);
 }
+.tn-flow li.is-ai {
+  background: var(--color-flag-soft);
+}
+.tn-flow summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 11rem) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-xs);
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.tn-flow summary::-webkit-details-marker {
+  display: none;
+}
+.tn-flow summary:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.tn-flow .tn-trace-n {
+  width: 1.25rem;
+  height: 1.25rem;
+}
 .tn-flow li.is-wait .tn-trace-n {
   background: var(--color-track);
   color: var(--color-neutral);
 }
-.tn-flow li.is-ai {
-  background: var(--color-flag-soft);
-}
 .tn-flow-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tn-flow-out {
-  font-size: var(--text-sm);
-  line-height: var(--leading-ui);
+  text-align: end;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tn-flow li.is-wait .tn-flow-out {
   color: var(--color-muted);
 }
+.tn-flow details p {
+  padding: 0 var(--space-xs) var(--space-2xs) calc(1.25rem + var(--space-xs) * 2);
+  font-size: var(--text-xs);
+  color: var(--color-neutral);
+  line-height: var(--leading-ui);
+  overflow-wrap: anywhere;
+}
 
-.tn-calls li {
-  display: grid;
+.tn-calls {
   gap: var(--space-3xs);
+}
+.tn-calls li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
   font-size: var(--text-xs);
   color: var(--color-muted);
 }
@@ -1047,14 +1107,118 @@
   color: var(--color-ink);
   overflow-wrap: anywhere;
 }
+.tn-calls span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 
-.tn-io {
+/* ---------- System page: data sources, the seven steps, what comes out ---------- */
+
+.tn-map {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
+  align-items: start;
 }
-@container app (min-width: 40rem) {
-  .tn-io {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@container app (min-width: 64rem) {
+  .tn-map {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 0.9fr);
+  }
+}
+
+.tn-sources {
+  gap: var(--space-xs);
+}
+.tn-sources li {
+  display: grid;
+  gap: var(--space-3xs);
+  justify-items: start;
+  padding-top: var(--space-xs);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-sm);
+}
+.tn-sources li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.tn-sources strong,
+.tn-outs strong {
+  font-weight: 600;
+}
+.tn-sources span:not(.tn-pill),
+.tn-outs span {
+  color: var(--color-muted);
+  line-height: var(--leading-ui);
+}
+
+.tn-map .tn-steps {
+  gap: var(--space-sm);
+}
+.tn-map .tn-steps > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-sm);
+  padding: 0;
+}
+.tn-map .tn-steps h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.tn-outs {
+  gap: var(--space-sm);
+  font-size: var(--text-sm);
+}
+.tn-outs li {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.tn-table-wrap {
+  overflow-x: auto;
+  border-radius: var(--radius-tile);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+.tn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.tn-table th,
+.tn-table td {
+  padding: var(--space-xs) var(--space-sm);
+  text-align: start;
+  white-space: nowrap;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.tn-table th {
+  font-weight: 600;
+  color: var(--color-neutral);
+  background: var(--color-thread);
+}
+.tn-table tr:last-child td {
+  border-bottom: 0;
+}
+
+/* ---------- Logo: the mascot sits in the middle of its tile ---------- */
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+}
+.brand-mark .mascot {
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tn-msg {
+    animation-duration: 150ms;
   }
 }

@@ -226,7 +226,7 @@ def _move_parts(split) -> dict:
 
 
 def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named: int, related: int,
-           drop_threshold_pct: float, reasons: list) -> list:
+           drop_threshold_pct: float, reasons: list, outlets: Optional[list] = None) -> list:
     """What the system did for this check, step by step, for the team and the judges to inspect.
 
     It names each source and each count but never carries raw rows from the price file.
@@ -250,7 +250,9 @@ def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named
          "input": f"ผู้ใช้ตั้งไว้ว่าลงเกิน {drop_threshold_pct:g}%",
          "output": "ถึงระดับที่ตั้งไว้" if split.stock_return * 100 <= -abs(drop_threshold_pct) else "ยังไม่ถึงระดับที่ตั้งไว้"},
         {"step": 4, "name": "เลือกข่าวที่ออกในช่วงที่ถือ", "by": "code", "source": "ฐานข้อมูลข่าวของ WhyMove",
-         "input": f"ข่าวทั้งหมด {pool} ข่าว", "output": f"อยู่ในช่วงนี้ {window} ข่าว"},
+         "input": f"ข่าวทั้งหมด {pool} ข่าว",
+         "output": (f"อยู่ในช่วงนี้ {window} ข่าว จาก {len(outlets or [])} สำนัก"
+                    + (f" ({', '.join((outlets or [])[:6])}{' และอื่น ๆ' if len(outlets or []) > 6 else ''})" if outlets else ""))},
         {"step": 5, "name": "จับคู่ข่าวกับบริษัท", "by": "code", "source": "คำสำคัญของบริษัทและของกลุ่มธุรกิจ",
          "input": f"ข่าวในช่วงนี้ {window} ข่าว",
          "output": f"เอ่ยชื่อบริษัทตรง ๆ {named} ข่าว เกี่ยวกับธุรกิจของบริษัท {related} ข่าว"},
@@ -264,7 +266,7 @@ def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named
 
 
 def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, drop_threshold_pct: float,
-                 articles: list, path: Optional[str] = None) -> dict:
+                 articles: list, path: Optional[str] = None, total_articles: Optional[int] = None) -> dict:
     """Everything Tiny shows on the day it calls the user back to a holding."""
     ticker = (company.get("ticker") or "").upper()
     split = split_move(ticker, bought_on, as_of, path)
@@ -331,7 +333,9 @@ def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, 
             },
         },
         "trace": _trace(split, data_mode(path), len(load_prices(ticker, split.start, split.end, path)),
-                        len(articles), len(window), len(named), len(related), drop_threshold_pct, reasons),
+                        total_articles if total_articles is not None else len(articles), len(window),
+                        len(named), len(related), drop_threshold_pct, reasons,
+                        sorted({a.get("source") for a in window if a.get("source")})),
         "limits": [
             "ตัวเลขตลาดคิดจากหุ้นในไฟล์ราคา ไม่ใช่ดัชนี SET",
             ("ส่วนของกลุ่มคิดจากหุ้นกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ไม่ใช่ดัชนีหมวดของ SET และรายชื่อกลุ่มเป็นของวันที่ 3 ธ.ค. 2569"

@@ -44,7 +44,7 @@ function DeviceSwitch({ device, onChange }: { device: string; onChange: (d: stri
 function BrandMark() {
   return (
     <span className="brand-mark">
-      <Mascot size={32} />
+      <Mascot size={32} plain />
     </span>
   );
 }
@@ -110,7 +110,7 @@ export function App() {
             <DeviceSwitch device={device} onChange={setDevice} />
           </header>
 
-          <main className="main" ref={mainRef}>
+          <main className={section === "" ? "main main-fill" : "main"} ref={mainRef}>
             <div className="page">{page}</div>
             <p className="disclaimer">
               ไทนี่ช่วยให้ทบทวนเหตุผลของตัวเอง และ WhyMove ช่วยให้เห็นว่าข่าวเกี่ยวกับหุ้นยังไง ทั้งสองอย่างไม่ได้แนะนำให้ซื้อ ขาย หรือถือ ตอนนี้ระบบจับคู่ข่าวจากคำที่อยู่ในข่าว ยังไม่ได้ใช้ AI
