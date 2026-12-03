@@ -81,9 +81,10 @@ def test_check_reports_the_rule_and_the_three_evidence_levels(price_file):
 def test_metric_reason_is_flagged_only_when_it_moves_the_unfavourable_way(price_file):
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "cheap_pe"], 15, [], path=price_file)
     by_id = {r["id"]: r for r in result["reasons"]}
-    assert by_id["dividend"]["status"] == "changed"          # yield halved
-    assert by_id["dividend"]["at_buy"] == 4.0 and by_id["dividend"]["latest"] == 2.0
-    assert by_id["cheap_pe"]["status"] == "same"             # P/E went down, which is not worse for this reason
+    assert by_id["dividend"]["status"] == "changed"          # dividend per share fell from 4.00 to 1.60
+    assert by_id["dividend"]["at_buy"] == 4.0 and by_id["dividend"]["latest"] == 1.6
+    assert by_id["dividend"]["ratio_at_buy"] == 4.0 and by_id["dividend"]["ratio_latest"] == 2.0
+    assert by_id["cheap_pe"]["status"] == "same"             # earnings per share stayed at 5.00
 
 
 def test_missing_figures_are_reported_as_no_data(price_file):
@@ -174,3 +175,39 @@ def test_parts_listed_in_the_card_add_up_to_the_stock_move(price_file):
     assert sum(part["pct"] for part in market["parts"]) == pytest.approx(market["stock_pct"])
     assert [part["key"] for part in market["parts"]] == ["market", "company"]   # no same-sector peers in this file
     assert market["group"] is None
+
+
+RATIO_HEADER = "date,symbol,totalVolume,close,adjClose,marketCap,pe,pbv,bvps,dividendYield\n"
+
+
+def _ratio_file(tmp_path, rows):
+    path = tmp_path / "ratios.csv"
+    path.write_text(RATIO_HEADER + "\n".join(rows) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def test_a_yield_that_rose_only_because_the_price_fell_is_not_counted_as_a_change(tmp_path):
+    # Price halves, dividend per share stays at 2.00, so the yield doubles from 2% to 4%.
+    path = _ratio_file(tmp_path, ["2026-06-01,AOT,1,100,100,300,20,2.0,50,2.0", "2026-06-30,AOT,1,50,50,150,10,1.0,50,4.0",
+                                  "2026-06-01,BBB,1,10,10,100,10,1,10,3", "2026-06-30,BBB,1,10,10,100,10,1,10,3"])
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "cheap_pe", "cheap_pbv"], 15, [], path=path)
+    by_id = {r["id"]: r for r in result["reasons"]}
+    assert by_id["dividend"]["status"] == "same" and by_id["dividend"]["at_buy"] == by_id["dividend"]["latest"] == 2.0
+    assert by_id["cheap_pe"]["status"] == "same" and by_id["cheap_pe"]["latest"] == 5.0
+    assert by_id["cheap_pbv"]["latest"] == 50.0               # taken from the file's book value per share
+
+
+def test_falling_profit_is_caught_even_when_the_price_ratio_looks_cheaper(tmp_path):
+    # Price falls 20% while earnings per share halve: P/E rises from 10 to 16.
+    path = _ratio_file(tmp_path, ["2026-06-01,AOT,1,100,100,300,10,2.0,50,2.0", "2026-06-30,AOT,1,80,80,240,16,1.6,50,2.5",
+                                  "2026-06-01,BBB,1,10,10,100,10,1,10,3", "2026-06-30,BBB,1,10,10,100,10,1,10,3"])
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["cheap_pe"], 15, [], path=path)
+    assert result["reasons"][0]["status"] == "changed"
+    assert result["reasons"][0]["at_buy"] == 10.0 and result["reasons"][0]["latest"] == 5.0
+
+
+def test_a_missing_latest_pe_is_reported_as_a_change_to_look_into(tmp_path):
+    path = _ratio_file(tmp_path, ["2026-06-01,AOT,1,100,100,300,10,2.0,50,2.0", "2026-06-30,AOT,1,80,80,240,,1.6,50,2.5",
+                                  "2026-06-01,BBB,1,10,10,100,10,1,10,3", "2026-06-30,BBB,1,10,10,100,10,1,10,3"])
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["cheap_pe"], 15, [], path=path)
+    assert result["reasons"][0]["status"] == "changed" and "ติดลบ" in result["reasons"][0]["note"]

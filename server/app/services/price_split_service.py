@@ -56,6 +56,10 @@ class PriceRow:
     pe: Optional[float] = None
     pbv: Optional[float] = None
     dividend_yield: Optional[float] = None
+    # Unadjusted close and book value per share, when the file has them. The ratios
+    # above are quoted against the unadjusted close, so per-share figures use it too.
+    close: Optional[float] = None
+    bvps: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -135,6 +139,8 @@ def _read_file(path: str, modified: float) -> dict:
                     pe=_to_float(row.get("pe")),
                     pbv=_to_float(row.get("pbv")),
                     dividend_yield=_to_float(row.get("dividendYield")),
+                    close=_to_float(row.get("close")),
+                    bvps=_to_float(row.get("bvps")),
                 )
             )
     for rows in by_symbol.values():

@@ -1,7 +1,7 @@
 {
  "source": "Sector member lists shown on the public SET website index pages (set.or.th, market > index > SET > sector)",
  "read_on": "2026-12-03",
- "note": "Membership as listed on the day it was read, not as of the period being checked. Only three sectors are recorded so far.",
+ "note": "Membership as listed on the day it was read, not as of the period being checked. Only four sectors are recorded so far.",
  "sectors": {
   "TRANS": {
    "name_th": "ขนส่งและโลจิสติกส์",
@@ -138,6 +138,24 @@
     "UBE",
     "WHAUP",
     "WP"
+   ]
+  },
+  "PETRO": {
+   "name_th": "ปิโตรเคมีและเคมีภัณฑ์",
+   "symbols": [
+    "BCT",
+    "CMAN",
+    "GC",
+    "GGC",
+    "IVL",
+    "NFC",
+    "PATO",
+    "PMTA",
+    "PTTGC",
+    "SUTHA",
+    "TPA",
+    "UAC",
+    "UP"
    ]
   }
  }

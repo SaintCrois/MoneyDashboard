@@ -35,29 +35,38 @@ from app.services.price_split_service import (
 CHANGE_THRESHOLD = 0.20
 
 METRIC_REASONS = {
+    # Each reason is checked on the per-share figure behind the ratio, not on the ratio.
+    # A ratio moves when the price moves: after a fall the dividend yield goes up and
+    # P/E goes down by themselves, which says nothing about the dividend or the profit.
     "dividend": {
         "text": "ปันผลน่าสนใจ",
-        "metric": "dividend_yield",
-        "label": "อัตราปันผล",
-        "unit": "%",
-        "worse_when": "down",
-        "how_checked": "เทียบอัตราปันผลวันที่ซื้อกับล่าสุด",
+        "per_share": "dividend",
+        "label": "ปันผลต่อหุ้นย้อนหลัง",
+        "ratio": "dividend_yield",
+        "ratio_label": "อัตราปันผล",
+        "ratio_unit": "%",
+        "how_checked": "เทียบปันผลต่อหุ้นย้อนหลัง วันที่ซื้อกับล่าสุด",
+        "derived": "คิดจากอัตราปันผลคูณราคาปิด",
     },
     "cheap_pe": {
         "text": "ราคายังไม่แพงเมื่อเทียบกับกำไร",
-        "metric": "pe",
-        "label": "P/E",
-        "unit": "เท่า",
-        "worse_when": "up",
-        "how_checked": "เทียบ P/E วันที่ซื้อกับล่าสุด",
+        "per_share": "earnings",
+        "label": "กำไรต่อหุ้นย้อนหลัง",
+        "ratio": "pe",
+        "ratio_label": "P/E",
+        "ratio_unit": "เท่า",
+        "how_checked": "เทียบกำไรต่อหุ้นย้อนหลัง วันที่ซื้อกับล่าสุด",
+        "derived": "คิดจากราคาปิดหารด้วย P/E",
     },
     "cheap_pbv": {
         "text": "ราคายังไม่แพงเมื่อเทียบกับมูลค่าทางบัญชี",
-        "metric": "pbv",
-        "label": "P/BV",
-        "unit": "เท่า",
-        "worse_when": "up",
-        "how_checked": "เทียบ P/BV วันที่ซื้อกับล่าสุด",
+        "per_share": "book",
+        "label": "มูลค่าทางบัญชีต่อหุ้น",
+        "ratio": "pbv",
+        "ratio_label": "P/BV",
+        "ratio_unit": "เท่า",
+        "how_checked": "เทียบมูลค่าทางบัญชีต่อหุ้น วันที่ซื้อกับล่าสุด",
+        "derived": "ใช้ค่าในไฟล์ราคา ถ้าไม่มีคิดจากราคาปิดหารด้วย P/BV",
     },
 }
 
@@ -142,18 +151,38 @@ def _brief(article: dict) -> dict:
     }
 
 
+def _per_share(kind: str, row) -> Optional[float]:
+    """Trailing dividend, earnings or book value per share implied by one price row."""
+    price = row.close if getattr(row, "close", None) else row.adj_close
+    if kind == "dividend":
+        return None if row.dividend_yield is None else row.dividend_yield / 100 * price
+    if kind == "earnings":
+        return price / row.pe if row.pe else None
+    if getattr(row, "bvps", None):
+        return row.bvps
+    return price / row.pbv if row.pbv else None
+
+
 def _check_metric(reason_id: str, first, last) -> dict:
     spec = METRIC_REASONS[reason_id]
-    before, after = getattr(first, spec["metric"]), getattr(last, spec["metric"])
-    result = {"id": reason_id, "text": spec["text"], "kind": "metric", "label": spec["label"], "unit": spec["unit"],
-              "at_buy": before, "latest": after, "at_buy_date": first.day.isoformat(), "latest_date": last.day.isoformat()}
+    before, after = _per_share(spec["per_share"], first), _per_share(spec["per_share"], last)
+    result = {"id": reason_id, "text": spec["text"], "kind": "metric", "label": spec["label"], "unit": "บาท",
+              "at_buy": None if before is None else round(before, 2),
+              "latest": None if after is None else round(after, 2),
+              "at_buy_date": first.day.isoformat(), "latest_date": last.day.isoformat(),
+              "ratio_label": spec["ratio_label"], "ratio_unit": spec["ratio_unit"],
+              "ratio_at_buy": getattr(first, spec["ratio"]), "ratio_latest": getattr(last, spec["ratio"]),
+              "derived": spec["derived"]}
+    if before and after is None and spec["per_share"] == "earnings":
+        # A P/E that was there and is now missing usually means trailing profit turned negative.
+        return {**result, "status": "changed",
+                "note": "วันที่ซื้อมีค่า P/E แต่ล่าสุดไม่มี ซึ่งเกิดได้เมื่อกำไรย้อนหลังติดลบ ควรเปิดงบล่าสุดดู"}
     if before is None or after is None or before == 0:
         return {**result, "status": "no_data", "note": f"ไม่มีข้อมูล{spec['label']}ครบทั้งสองวัน"}
     change = after / before - 1
-    worse = change <= -CHANGE_THRESHOLD if spec["worse_when"] == "down" else change >= CHANGE_THRESHOLD
-    return {**result, "change": change, "status": "changed" if worse else "same",
-            "note": f"ถือว่าเปลี่ยนเมื่อ{spec['label']}ขยับไปในทางที่แย่ลงเกิน {int(CHANGE_THRESHOLD * 100)}%"}
-
+    return {**result, "change": change, "status": "changed" if change <= -CHANGE_THRESHOLD else "same",
+            "note": (f"ถือว่าเปลี่ยนเมื่อ{spec['label']}ลดลงเกิน {int(CHANGE_THRESHOLD * 100)}% "
+                     f"ไม่ได้ดูจาก{spec['ratio_label']} เพราะ{spec['ratio_label']}ขยับตามราคาหุ้นด้วย")}
 
 def _check_business(reason_id: str, company: dict, articles: list) -> dict:
     group = reason_id.split(":", 1)[1]
@@ -204,7 +233,7 @@ def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named
     `by` says who did the step: "code" for a calculation, "ai" for a model. No step is "ai" yet.
     """
     source = "ไฟล์ราคา SET100 ที่ผู้จัดให้ทีมใช้" if mode == "real" else "ราคาจำลองสำหรับเดโม"
-    how = {"metric": "เทียบตัวเลขวันที่ซื้อกับวันล่าสุด", "news": "หาข่าวเรื่องนี้ในช่วงที่ถือ",
+    how = {"metric": "เทียบตัวเลขต่อหุ้นของวันที่ซื้อกับวันล่าสุด", "news": "หาข่าวเรื่องนี้ในช่วงที่ถือ",
            "none": "ไม่มีข้อมูลให้ตรวจ", "typed": "เก็บตามที่พิมพ์ ไม่ตรวจ", "unknown": "ไม่รู้จักเหตุผลข้อนี้"}
     return [
         {"step": 1, "name": "อ่านราคา", "by": "code", "source": source,
