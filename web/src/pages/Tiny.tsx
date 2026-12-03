@@ -222,6 +222,7 @@ export function CheckCard({ note, result, onHandoff }: { note: Note; result: Che
       </header>
 
       <div className="tn-summary">
+        <p className="tn-fine">ตัวเลขจากข้อมูล</p>
         <p>{result.summary.move}</p>
         <p>{result.summary.reasons}</p>
         <p className="tn-fine">{result.summary.note}</p>

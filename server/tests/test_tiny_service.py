@@ -222,7 +222,8 @@ def test_trace_reports_the_whole_news_store_when_given_only_the_window(price_fil
 def test_summary_names_the_largest_part_and_counts_reasons_without_advice(price_file):
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "cheap_pe", "typed:x"], 15, [], path=price_file)
     summary = result["summary"]
-    assert summary["move"].startswith("ราคาลง 20.0%") and "มาจาก" in summary["move"]
+    assert summary["move"].startswith("ราคาลง 20.0% ส่วนที่ใหญ่ที่สุดคือ")
+    assert "เพราะ" not in summary["move"] and "ยังไม่ใช่ข้อสรุป" in summary["note"]
     assert summary["reasons"] == "เหตุผลที่จด 3 ข้อ: พบข้อมูลที่ต่างจากวันที่ซื้อ 1 ข้อ ยังไม่พบข้อมูลที่ขัด 1 ข้อ ไทนี่ตรวจให้ไม่ได้ 1 ข้อ"
     for word in ("ควรซื้อ", "ควรขาย", "ควรถือ", "ถือต่อ", "ขายทิ้ง"):
         assert word not in str(summary)

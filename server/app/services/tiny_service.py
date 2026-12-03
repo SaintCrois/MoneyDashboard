@@ -232,15 +232,18 @@ def _summary(split, reasons: list) -> dict:
     stock = split.stock_return * 100
     same_way = [p for p in parts if (p["pct"] < 0) == (stock < 0)] or parts
     biggest = max(same_way, key=lambda p: abs(p["pct"]))
+    # "Company" is what is left after the market and the peers, not a proven cause. Say so.
+    what = {"market": "ส่วนที่ขยับตามตลาด", "group": f"ส่วนที่{biggest['label']}ขยับต่างจากตลาด",
+            "company": "ส่วนที่ไม่ได้ขยับตามตลาดหรือกลุ่ม ซึ่งเป็นของตัวหุ้นเอง"}[biggest["key"]]
     move = (f"ราคา{'ลง' if stock < 0 else 'ขึ้น'} {abs(stock):.1f}% "
-            f"ส่วนที่มากที่สุดมาจาก{biggest['label']} {biggest['pct']:+.1f}%")
+            f"ส่วนที่ใหญ่ที่สุดคือ{what} {biggest['pct']:+.1f}%")
     groups = [("changed", "พบข้อมูลที่ต่างจากวันที่ซื้อ"), ("same", "ยังไม่พบข้อมูลที่ขัด"),
               ("review", "มีข่าวให้อ่านเอง"), ("no_data", "ยังไม่พบข้อมูล"), ("uncheckable", "ไทนี่ตรวจให้ไม่ได้")]
     counted = [f"{label} {n} ข้อ" for status, label in groups
                if (n := sum(1 for r in reasons if r["status"] == status))]
     reasons_line = f"เหตุผลที่จด {len(reasons)} ข้อ: " + " ".join(counted) if reasons else "ยังไม่ได้จดเหตุผล"
     return {"move": move, "reasons": reasons_line,
-            "note": "ไทนี่บอกว่าข้อมูลเป็นยังไง ส่วนจะทำอะไรต่อเป็นการตัดสินใจของคุณ"}
+            "note": "นี่คือตัวเลขจากข้อมูล ยังไม่ใช่ข้อสรุปว่าราคาลงเพราะอะไร และไทนี่ไม่บอกว่าควรทำอะไรต่อ"}
 
 def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named: int, related: int,
            drop_threshold_pct: float, reasons: list, outlets: Optional[list] = None,
