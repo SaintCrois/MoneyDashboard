@@ -4,6 +4,8 @@ export interface DemoStock {
   ticker: string;
   name: string;
   window: { start: string; end: string; change_pct: number };
+  /** News stored for that window: any, naming the company, and about its business. */
+  news: { in_window: number; named: number; related: number };
 }
 
 export interface Demo {
@@ -11,6 +13,21 @@ export interface Demo {
   stocks: DemoStock[];
   how_picked: string;
   simulated: string[];
+  editable: boolean;
+}
+
+export interface NewsRow {
+  published: string;
+  source: string;
+  title: string;
+  url: string;
+  summary: string;
+}
+
+export interface ImportResult {
+  added: number;
+  skipped_duplicate: number;
+  errors: { row: number; problem: string }[];
 }
 
 export interface ReasonOption {
@@ -206,6 +223,8 @@ export const tinyApi = {
   addSource: (name: string, url: string) => post("/api/tiny/sources", { name, url }).then((r) => json<FeedPreview & { name: string }>(r)),
   removeSource: (name: string) =>
     fetch(`/api/tiny/sources/${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) => json<{ removed: string }>(r)),
+  addNews: (row: NewsRow) => post("/api/tiny/news", row).then((r) => json<ImportResult>(r)),
+  importNews: (csv: string) => post("/api/tiny/news/import", { csv }).then((r) => json<ImportResult>(r)),
   pullSources: (names: string[]) => post("/api/tiny/sources/pull", { names }).then((r) => json<PullResult>(r)),
 };
 

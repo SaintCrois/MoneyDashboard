@@ -125,6 +125,20 @@ def company_groups(company):
     return groups
 
 
+# Other names a company goes by in Thai and English headlines. A headline that uses one
+# of these names the company directly, the same as its ticker.
+COMPANY_ALIASES = {
+    "aot": ("ทอท", "ท่าอากาศยานไทย", "airports of thailand"),
+    "cpall": ("ซีพี ออลล์", "ซีพีออลล์", "cp all"),
+    "pttep": ("ปตท.สผ", "ปตท.สำรวจและผลิต", "ptt exploration and production"),
+    "ivl": ("อินโดรามา", "indorama"),
+    "gulf": ("กัลฟ์", "gulf energy development", "gulf development"),
+    "kbank": ("กสิกรไทย", "kasikornbank"),
+    "scb": ("ไทยพาณิชย์", "siam commercial bank"),
+    "bdms": ("กรุงเทพดุสิตเวชการ", "bangkok dusit medical"),
+}
+
+
 def rank_news(company, articles, limit=8, level="loose"):
     """Deterministic shortlist; no language model, sentiment inference or random scores."""
     ticker = (company.get("ticker") or "").lower()
@@ -142,6 +156,7 @@ def rank_news(company, articles, limit=8, level="loose"):
         direct = bool(ticker and re.search(r"(?<![A-Za-z0-9])" + re.escape(ticker.upper()) + r"(?![A-Za-z0-9])", raw))
         name = (company.get("name") or "").casefold().strip()
         direct = direct or bool(len(name) > 5 and name in text)
+        direct = direct or any(alias in text for alias in COMPANY_ALIASES.get(ticker, ()))
         matches = {group: [term for term in SCENARIOS[group]["terms"] if contains(text, term)]
                    for group in sorted(groups)}
         matches = {group: terms for group, terms in matches.items() if terms}

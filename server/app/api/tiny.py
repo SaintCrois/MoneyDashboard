@@ -17,6 +17,8 @@ from app.api.insights import _article_dict, _companies
 from app.models.news_article import NewsArticle
 from app.database import get_db
 from app.services.price_split_service import data_mode, price_inventory, sector_inventory, worst_window
+from app.services.keyword_insight import rank_news
+from app.services.news_import import RowProblem, import_rows, parse_csv
 from app.services.news_service import ingest_articles
 from app.services.news_sources import get_configured_sources
 from app.services.tiny_service import PriceDataUnavailable, check_thesis, reason_options
@@ -43,6 +45,19 @@ class FeedAddress(BaseModel):
 
 class NewFeed(FeedAddress):
     name: str = Field(..., min_length=2, max_length=60)
+
+
+class NewsRow(BaseModel):
+    # Only upper bounds here: the import explains every other problem in plain Thai.
+    published: str = Field(..., max_length=25)
+    source: str = Field(..., max_length=120)
+    title: str = Field(..., max_length=500)
+    url: str = Field(..., max_length=2000)
+    summary: str = Field("", max_length=2000)
+
+
+class NewsCsv(BaseModel):
+    csv: str = Field(..., min_length=10, max_length=600_000)
 
 
 class PullRequest(BaseModel):
@@ -122,20 +137,29 @@ def demo(db: Session = Depends(get_db)):
         mode = data_mode()
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    names = {c["ticker"].upper(): c["name"] for c in _companies(db)}
+    companies = _companies(db)
+    names = {c["ticker"].upper(): c["name"] for c in companies}
     stocks = []
     for ticker in DEMO_TICKERS:
         window = worst_window(ticker, DEMO_WINDOW_DAYS)
         if ticker not in names or window is None:
             continue
         start, end, change = window
+        articles = _window_articles(db, start, end)
+        company = next(c for c in companies if c["ticker"].upper() == ticker)
         stocks.append({"ticker": ticker, "name": names[ticker],
-                       "window": {"start": start.isoformat(), "end": end.isoformat(), "change_pct": change * 100}})
+                       "window": {"start": start.isoformat(), "end": end.isoformat(), "change_pct": change * 100},
+                       # News stored for this window: any, naming the company, and about its business.
+                       "news": {"in_window": len(articles),
+                                "named": len(rank_news(company, articles, limit=len(articles) + 1, level="strict")),
+                                "related": len(rank_news(company, articles, limit=len(articles) + 1, level="medium"))}})
     return {
         "data_mode": mode,
         "stocks": stocks,
         "how_picked": f"ช่วงที่หุ้นแต่ละตัวลงแรงที่สุดภายใน {DEMO_WINDOW_DAYS} วันทำการ ในข้อมูลราคาที่ใช้อยู่",
         "simulated": ["LINE", "บัญชี Trinity", "ผู้แนะนำการลงทุน"],
+        # True only on the team's own machines: adding news and feeds is allowed there.
+        "editable": editable(),
     }
 
 
@@ -231,6 +255,26 @@ def pull_sources(body: PullRequest, db: Session = Depends(get_db)):
             "sources": [{"name": r.get("name"), "ingested": r.get("ingested", 0), "skipped": r.get("skipped", 0),
                          "parsed": r.get("parsed", 0), "status": r.get("final_status"), "error": r.get("error")}
                         for r in stats.get("sources", [])]}
+
+
+@router.post("/tiny/news", status_code=status.HTTP_201_CREATED)
+def add_news(body: NewsRow, db: Session = Depends(get_db)):
+    """Store one article a team member collected by hand."""
+    _must_be_editable()
+    result = import_rows(db, [body.model_dump()])
+    if result["errors"]:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=result["errors"][0]["problem"])
+    return result
+
+
+@router.post("/tiny/news/import")
+def import_news(body: NewsCsv, db: Session = Depends(get_db)):
+    """Store many hand-collected articles from CSV text with the columns published, source, title, url, summary."""
+    _must_be_editable()
+    try:
+        return import_rows(db, parse_csv(body.csv))
+    except RowProblem as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.get("/tiny/reasons/{ticker}")

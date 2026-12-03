@@ -1364,6 +1364,14 @@
 .tn-table .tn-pill {
   margin-inline-start: var(--space-xs);
 }
+.tn-field input[type="file"] {
+  min-height: 0;
+  padding: var(--space-2xs) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--text-xs);
+}
 .tn-linkbtn {
   margin-inline-start: var(--space-xs);
   padding: 0;
