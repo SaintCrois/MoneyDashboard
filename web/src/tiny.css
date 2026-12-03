@@ -844,44 +844,178 @@
   min-height: 0;
 }
 
-.tn-strip {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-md);
+/* Guide: what to do now and why. The dark band is the one place the page raises its voice. */
+.tn-guide {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
   border-radius: var(--radius-card);
   color: var(--color-on-night);
   background-color: var(--color-night);
   background-image:
-    radial-gradient(30rem 12rem at 100% 0%, var(--color-night-bloom-crimson), transparent 70%),
-    radial-gradient(26rem 12rem at 0% 100%, var(--color-night-bloom-navy), transparent 70%);
+    radial-gradient(30rem 14rem at 100% 0%, var(--color-night-bloom-crimson), transparent 70%),
+    radial-gradient(26rem 14rem at 0% 100%, var(--color-night-bloom-navy), transparent 70%);
 }
-.tn-strip > div {
+/* Narrow: the headline takes the full width and the buttons sit under it. */
+.tn-guide-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+.tn-guide-top > .mascot {
+  display: none;
+}
+.tn-guide-title {
+  flex: 1 1 100%;
   min-width: 0;
 }
-.tn .tn-strip h1 {
+.tn .tn-guide h1 {
   font-size: var(--text-base);
   font-weight: 600;
   color: var(--color-on-night);
-  text-wrap: balance;
 }
-/* Each half of the headline stays whole when the line wraps. */
-.tn-strip h1 span {
+.tn-guide h1 span,
+.tn-guide-now span {
   display: inline-block;
 }
-.tn-strip p {
+.tn-guide-title p {
   display: none;
   font-size: var(--text-xs);
   color: var(--color-on-night-2);
 }
+.tn-guide-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-xs);
+}
+.tn-guide .tn-btn {
+  min-height: 2.25rem;
+  padding: 0 var(--space-sm);
+}
+.tn .tn-btn-light {
+  background: var(--color-on-night);
+  border: var(--rule-hair) solid var(--color-on-night);
+  color: var(--color-night);
+}
+.tn .tn-btn-glass {
+  background: var(--color-glass);
+  border: var(--rule-hair) solid var(--color-glass-rim);
+  color: var(--color-on-night);
+}
+.tn .tn-guide .tn-btn:disabled {
+  background: var(--color-glass);
+  border-color: var(--color-glass-rim);
+  color: var(--color-on-night-2);
+}
+.tn-guide .tn-btn:focus-visible {
+  outline-color: var(--color-spark);
+}
+@media (hover: hover) and (pointer: fine) {
+  .tn .tn-btn-light:hover {
+    background: var(--color-on-night-2);
+    border-color: var(--color-on-night-2);
+  }
+  .tn .tn-btn-glass:hover {
+    background: var(--color-glass-rim);
+  }
+}
+
+.tn-guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+.tn-guide-steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--radius-pill);
+  background: var(--color-glass);
+  border: var(--rule-hair) solid var(--color-glass-rim);
+  color: var(--color-on-night-2);
+  font-size: var(--text-sm);
+  min-width: 0;
+}
+.tn-guide-steps li.is-now {
+  background: var(--color-on-night);
+  border-color: var(--color-on-night);
+  color: var(--color-night);
+  font-weight: 600;
+}
+.tn-guide-n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-glass-rim);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tn-guide-steps li.is-now .tn-guide-n {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+.tn-guide-steps li.is-done .tn-guide-n {
+  background: var(--color-spark);
+  color: var(--color-night);
+}
+.tn-guide-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tn-guide-now {
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  color: var(--color-on-night-2);
+}
+.tn-guide-now b {
+  font-weight: 600;
+  color: var(--color-spark);
+}
+.tn-guide-now span {
+  margin-inline-end: var(--space-xs);
+}
 
 @container app (min-width: 40rem) {
-  .tn .tn-strip h1 {
+  .tn .tn-guide h1 {
     font-size: var(--text-lg);
   }
-  .tn-strip p {
+  .tn-guide-title p {
     display: block;
   }
+  .tn-guide-top {
+    flex-wrap: nowrap;
+  }
+  .tn-guide-top > .mascot {
+    display: block;
+  }
+  .tn-guide-title {
+    flex: 1 1 auto;
+  }
+}
+@container app (min-width: 56rem) {
+  .tn-guide-steps {
+    display: grid;
+  }
+}
+
+.tn-behind-now {
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  color: var(--color-neutral);
+}
+.tn-behind-now b {
+  font-weight: 600;
+  color: var(--color-accent-strong);
 }
 
 .tn-switch {

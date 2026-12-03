@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, ExternalLink, ListChecks, Plus, RotateCcw, UserRound } from "lucide-react";
+import { ArrowRight, Check, ExternalLink, ListChecks, Play, Plus, RotateCcw, UserRound } from "lucide-react";
 import { Mascot } from "../Mascot";
 import { useLoad, useStored } from "../hooks";
 import {
@@ -19,6 +19,7 @@ import {
 } from "../tinyApi";
 
 const THRESHOLDS = [10, 15, 20];
+const AUTO_BEAT_MS = 1300;
 const SIMULATED_NOTE = "LINE บัญชี Trinity และผู้แนะนำการลงทุน เป็นของจำลองในต้นแบบนี้";
 
 type Step = "stock" | "bought" | "reasons" | "rule" | "saved" | "checking" | "checked";
@@ -338,11 +339,16 @@ function Chat({
   onSaved,
   onBehind,
   onCall,
+  auto,
+  onAutoDone,
 }: {
   demo: Demo;
   onSaved: (note: Note) => void;
   onBehind: (patch: Partial<Behind>) => void;
   onCall: (call: Omit<Call, "id">) => void;
+  /** When true the chat answers its own questions with the first demo stock, one step at a time. */
+  auto: boolean;
+  onAutoDone: () => void;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>(OPENING);
   const [step, setStep] = useState<Step>("stock");
@@ -546,6 +552,26 @@ function Chat({
     setStep("stock");
   }
 
+  // Played example: one answer per beat, slow enough to read. Each beat runs with the
+  // current state, so it takes exactly the same path as a person clicking.
+  useEffect(() => {
+    if (!auto) return;
+    const beat = window.setTimeout(() => {
+      if (step === "stock") chooseStock(demo.stocks[0]);
+      else if (step === "bought") confirmBought();
+      else if (step === "reasons") {
+        if (options === null) return;
+        if (!options.length) onAutoDone();
+        else if (!picked.length) setPicked(options.slice(0, 2).map((o) => ({ id: o.id, text: o.text, typed: false })));
+        else confirmReasons();
+      } else if (step === "rule") chooseRule(15);
+      else if (step === "saved") runCheck();
+      else if (step === "checked") onAutoDone();
+    }, AUTO_BEAT_MS);
+    return () => window.clearTimeout(beat);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, step, options, picked.length, asOf]);
+
   let controls: ReactNode = null;
   if (step === "stock") {
     controls = (
@@ -734,6 +760,105 @@ function Chat({
   );
 }
 
+/* ------------------------------------------------------------------ guide */
+
+/** The four things a visitor does, in order, each with the reason it exists. */
+const GUIDE = [
+  {
+    label: "เลือกหุ้นและวันที่ซื้อ",
+    todo: "กดชื่อหุ้นในแชต แล้วกด ใช้วันนี้",
+    why: "ไทนี่ต้องรู้ว่าจะเริ่มนับราคาจากวันไหน",
+  },
+  {
+    label: "บอกว่าซื้อเพราะอะไร",
+    todo: "กดเหตุผลที่ตรงกับคุณ หรือพิมพ์เอง แล้วกด จดเหตุผลนี้",
+    why: "มือใหม่ส่วนมากไม่ได้จดเหตุผลไว้ พอราคาลงจึงไม่มีอะไรให้ย้อนกลับไปดู",
+  },
+  {
+    label: "ตั้งว่าลงเท่าไรให้ไทนี่กลับมา",
+    todo: "กดระดับที่ต้องการ",
+    why: "ตั้งไว้ล่วงหน้าตอนใจยังนิ่ง ดีกว่ามาตัดสินใจตอนราคากำลังลง",
+  },
+  {
+    label: "ข้ามไปวันที่ราคาลง แล้วอ่านผล",
+    todo: "กด ข้ามไปวันนี้ ใต้แชต",
+    why: "ของจริงไทนี่จะทักมาเองในวันนั้น ในต้นแบบนี้คุณกดข้ามวันเอง",
+  },
+];
+
+const BEHIND_NOW: Record<Step, string> = {
+  stock: "รอผู้ใช้เลือกหุ้น ยังไม่มีอะไรถูกส่งไปที่เซิร์ฟเวอร์",
+  bought: "ระบบไปถามเซิร์ฟเวอร์ว่าหุ้นตัวนี้มีเหตุผลข้อไหนที่เช็กได้ ดูบรรทัดล่างสุด",
+  reasons: "เหตุผลที่เลือกอยู่ในเบราว์เซอร์ของผู้ใช้ ยังไม่ได้ส่งไปไหน",
+  rule: "รอระดับราคา ครบแล้วจะจดเก็บไว้ในเบราว์เซอร์",
+  saved: "จดเสร็จแล้ว รอวันที่จะเช็ก พอกดข้ามวัน ระบบจะทำเจ็ดขั้นข้างล่าง",
+  checking: "กำลังทำเจ็ดขั้นข้างล่าง",
+  checked: "ทำครบเจ็ดขั้นแล้ว กดที่ขั้นไหนก็ได้เพื่อดูว่าอ่านอะไรและได้อะไร",
+};
+
+function guideIndex(step: Step): number {
+  if (step === "stock" || step === "bought") return 0;
+  if (step === "reasons") return 1;
+  if (step === "rule") return 2;
+  if (step === "saved" || step === "checking") return 3;
+  return 4;
+}
+
+function GuideBar({ step, playing, onPlay, onRestart }: { step: Step; playing: boolean; onPlay: () => void; onRestart: () => void }) {
+  const current = guideIndex(step);
+  const done = current >= GUIDE.length;
+  return (
+    <header className="tn-guide">
+      <div className="tn-guide-top">
+        <Mascot size={36} label="น้องไทนี่ มาสคอตรูปสามเหลี่ยมถือกระดาษโน้ต" />
+        <div className="tn-guide-title">
+          <h1>
+            <span>จดไว้ว่าซื้อเพราะอะไร</span> <span>พอราคาลง ไทนี่กลับมาเช็กให้</span>
+          </h1>
+          <p>ต้นแบบ {SIMULATED_NOTE}</p>
+        </div>
+        <div className="tn-guide-actions">
+          <button type="button" className="tn-btn tn-btn-light" disabled={playing} onClick={onPlay}>
+            <Play aria-hidden size={15} />
+            {playing ? "กำลังเล่นตัวอย่าง" : "เล่นตัวอย่างให้ดู"}
+          </button>
+          {step !== "stock" && !playing ? (
+            <button type="button" className="tn-btn tn-btn-glass" onClick={onRestart}>
+              <RotateCcw aria-hidden size={15} />
+              เริ่มใหม่
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <ol className="tn-guide-steps" aria-label="ขั้นของการลองใช้">
+        {GUIDE.map((item, index) => (
+          <li key={item.label} className={index < current ? "is-done" : index === current ? "is-now" : undefined} aria-current={index === current ? "step" : undefined}>
+            <span className="tn-guide-n">{index < current ? <Check aria-hidden size={13} /> : index + 1}</span>
+            <span className="tn-guide-label">{item.label}</span>
+          </li>
+        ))}
+      </ol>
+
+      <p className="tn-guide-now" aria-live="polite">
+        {done ? (
+          <>
+            <b>อ่านการ์ดในแชต</b> <span>บนสุดคือเหตุผลที่จดกับสถานะของข้อมูล</span> <span>ชั้น 3 บอกว่าที่ราคาลงมาจากตลาด กลุ่ม หรือบริษัท</span>{" "}
+            <span>ไทนี่ไม่บอกว่าควรทำอะไร ถ้าอยากได้คำแนะนำ กด ขอคุยกับผู้แนะนำ</span>
+          </>
+        ) : (
+          <>
+            <b>
+              ขั้น {current + 1} จาก {GUIDE.length} ทำอะไร
+            </b>{" "}
+            <span>{GUIDE[current].todo}</span> <b>ทำไม</b> <span>{GUIDE[current].why}</span>
+          </>
+        )}
+      </p>
+    </header>
+  );
+}
+
 /* ------------------------------------------------------------------ behind the scenes */
 
 function dayRange(first: string | null, last: string | null) {
@@ -783,7 +908,9 @@ function BehindPanel({ inventory, behind, calls }: { inventory: Inventory | null
     <section className="tn-panel tn-behind" aria-label="เบื้องหลังของระบบ">
       <header>
         <h2>เบื้องหลัง</h2>
-        <p className="tn-fine">ข้อมูลเดินทางยังไงในระบบ ขยับตามที่กดในแชต</p>
+        <p className="tn-behind-now" aria-live="polite">
+          <b>ตอนนี้</b> {BEHIND_NOW[behind.step]}
+        </p>
       </header>
 
       <div>
@@ -908,20 +1035,23 @@ export function TinyPage() {
   const [behind, setBehind] = useState<Behind>(EMPTY_BEHIND);
   const [calls, setCalls] = useState<Call[]>([]);
   const [view, setView] = useState<"chat" | "behind">("chat");
+  const [run, setRun] = useState(0);
+  const [auto, setAuto] = useState(false);
   const callId = useRef(1);
+
+  /** Start the chat again from its first message, optionally playing the example by itself. */
+  function restart(play: boolean) {
+    setBehind(EMPTY_BEHIND);
+    setCalls([]);
+    setView("chat");
+    setAuto(play);
+    setRun((n) => n + 1);
+  }
   return (
     <LoadGate>
       {(demo) => (
         <div className="tn tn-home">
-          <header className="tn-strip">
-            <Mascot size={44} label="น้องไทนี่ มาสคอตรูปสามเหลี่ยมถือกระดาษโน้ต" />
-            <div>
-              <h1>
-                <span>จดไว้ว่าซื้อเพราะอะไร</span> <span>พอราคาลง ไทนี่กลับมาเช็กให้</span>
-              </h1>
-              <p>ต้นแบบสำหรับ Trinity Hackathon 2026 {SIMULATED_NOTE}</p>
-            </div>
-          </header>
+          <GuideBar step={behind.step} playing={auto} onPlay={() => restart(true)} onRestart={() => restart(false)} />
 
           <div className="tn-switch" role="group" aria-label="เลือกมุมที่จะดู">
             <button type="button" aria-pressed={view === "chat"} onClick={() => setView("chat")}>
@@ -934,7 +1064,10 @@ export function TinyPage() {
 
           <div className="tn-layout" data-view={view}>
             <Chat
+              key={run}
               demo={demo}
+              auto={auto}
+              onAutoDone={() => setAuto(false)}
               onSaved={(note) => setNotes([note, ...notes].slice(0, 30))}
               onBehind={(patch) => setBehind((current) => ({ ...current, ...patch }))}
               onCall={(call) => setCalls((current) => [{ ...call, id: callId.current++ }, ...current].slice(0, 6))}
