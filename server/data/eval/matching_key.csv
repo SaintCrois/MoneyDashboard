@@ -1,0 +1,62 @@
+﻿pair_id,tier,matcher_reason
+IVL-526,loose,คำที่เจอในข่าว: fuel
+IVL-538,loose,คำที่เจอในข่าว: pet
+AOT-611,medium,"คำที่เจอในข่าว: travel, airport"
+AOT-580,none,
+KBANK-139,none,
+PTTEP-487,loose,คำที่เจอในข่าว: fuel
+CPALL-381,loose,คำที่เจอในข่าว: retailer
+IVL-607,medium,"คำที่เจอในข่าว: gas, energy, fuel, petroleum"
+PTT-596,medium,"คำที่เจอในข่าว: oil, crude"
+PTT-180,none,
+ADVANC-373,none,
+PTT-392,loose,คำที่เจอในข่าว: energy
+PTT-609,medium,"คำที่เจอในข่าว: gas, energy"
+SCB-531,medium,"คำที่เจอในข่าว: bank, loans, interest rate, inflation"
+PTTEP-602,medium,"คำที่เจอในข่าว: oil, crude, energy"
+AOT-421,none,
+GULF-596,medium,"คำที่เจอในข่าว: oil, crude"
+GULF-470,loose,คำที่เจอในข่าว: inflation
+ADVANC-546,loose,คำที่เจอในข่าว: inflation
+ADVANC-7,loose,คำที่เจอในข่าว: cloud
+PTTEP-606,loose,คำที่เจอในข่าว: energy
+GULF-602,medium,"คำที่เจอในข่าว: oil, crude, energy"
+AOT-546,loose,คำที่เจอในข่าว: inflation
+GULF-199,medium,"คำที่เจอในข่าว: energy, fuel"
+SCB-917,medium,"คำที่เจอในข่าว: bank, central bank, interest rate, inflation"
+IVL-598,medium,"คำที่เจอในข่าว: oil, fuel"
+GULF-598,medium,"คำที่เจอในข่าว: oil, fuel"
+PTTEP-470,loose,คำที่เจอในข่าว: inflation
+PTT-470,loose,คำที่เจอในข่าว: inflation
+PTTEP-390,none,
+AOT-207,none,
+SCB-201,loose,คำที่เจอในข่าว: banking
+PTT-568,medium,"คำที่เจอในข่าว: oil, energy"
+GULF-7,none,
+IVL-450,none,
+ADVANC-136,none,
+AOT-186,medium,"คำที่เจอในข่าว: airport, flight"
+BDMS-575,none,
+PTT-602,medium,"คำที่เจอในข่าว: oil, crude, energy"
+AOT-197,loose,คำที่เจอในข่าว: tourist
+GULF-487,loose,คำที่เจอในข่าว: fuel
+KBANK-413,loose,คำที่เจอในข่าว: bank
+AOT-610,medium,"คำที่เจอในข่าว: airport, flight"
+PTTEP-159,none,
+SCB-411,none,
+KBANK-439,none,
+AOT-180,none,
+GULF-392,loose,คำที่เจอในข่าว: energy
+IVL-604,medium,"คำที่เจอในข่าว: oil, fuel"
+CPALL-3,medium,"คำที่เจอในข่าว: retail, retailer"
+GULF-609,medium,"คำที่เจอในข่าว: gas, energy"
+SCB-557,none,
+CPALL-553,medium,"คำที่เจอในข่าว: shoppers, spending"
+PTTEP-175,none,
+SCB-513,loose,คำที่เจอในข่าว: loan
+IVL-202,strict,เอ่ยชื่อบริษัทหรือชื่อย่อหุ้น
+AOT-387,none,
+IVL-201,loose,คำที่เจอในข่าว: energy
+IVL-508,none,
+ADVANC-506,none,
+IVL-606,loose,คำที่เจอในข่าว: energy

@@ -1,0 +1,316 @@
+"""Tiny: record why a stock was bought, then check that reason later.
+
+Tiny is the part the user sees. WhyMove is the engine behind it: it supplies the
+news matched to a company and the split of a price move into market and
+company parts. This module joins the two for one holding.
+
+What the check returns follows the three levels a round-one judge asked for:
+  1. relevance: news that names the company
+  2. potential business impact: how that kind of news can affect the business,
+     always with the assumption it rests on
+  3. observed market evidence: what the price really did, split into the
+     market's part and the company's own part
+
+Rules
+-----
+- No buy, sell or hold wording anywhere.
+- Every number comes from code. Nothing here calls a language model.
+- When data is missing the status is "no_data"; nothing is filled in.
+"""
+
+from datetime import date
+from typing import Optional
+
+from app.services.keyword_insight import SCENARIOS, company_groups, contains, rank_news
+from app.services.price_split_service import (
+    PriceDataUnavailable,
+    data_mode,
+    endpoints,
+    load_prices,
+    split_move,
+)
+
+# A metric must move this much (relative) in the unfavourable direction before
+# the reason is flagged for another look.
+CHANGE_THRESHOLD = 0.20
+
+METRIC_REASONS = {
+    "dividend": {
+        "text": "ปันผลน่าสนใจ",
+        "metric": "dividend_yield",
+        "label": "อัตราปันผล",
+        "unit": "%",
+        "worse_when": "down",
+        "how_checked": "เทียบอัตราปันผลวันที่ซื้อกับล่าสุด",
+    },
+    "cheap_pe": {
+        "text": "ราคายังไม่แพงเมื่อเทียบกับกำไร",
+        "metric": "pe",
+        "label": "P/E",
+        "unit": "เท่า",
+        "worse_when": "up",
+        "how_checked": "เทียบ P/E วันที่ซื้อกับล่าสุด",
+    },
+    "cheap_pbv": {
+        "text": "ราคายังไม่แพงเมื่อเทียบกับมูลค่าทางบัญชี",
+        "metric": "pbv",
+        "label": "P/BV",
+        "unit": "เท่า",
+        "worse_when": "up",
+        "how_checked": "เทียบ P/BV วันที่ซื้อกับล่าสุด",
+    },
+}
+
+BUSINESS_REASON_TEXT = {
+    "energy": "ธุรกิจพลังงานยังไปได้ดี",
+    "tourism": "การท่องเที่ยวและการเดินทางกำลังฟื้น",
+    "petrochemicals": "ส่วนต่างราคาปิโตรเคมีกำลังดีขึ้น",
+    "banking": "ธนาคารได้ประโยชน์จากสินเชื่อและดอกเบี้ย",
+    "telecom": "คนใช้มือถือและอินเทอร์เน็ตมากขึ้น",
+    "healthcare": "คนไข้โรงพยาบาลเอกชนเพิ่มขึ้น",
+    "retail": "กำลังซื้อและยอดขายค้าปลีกดีขึ้น",
+}
+
+HYPE_ID = "hype"
+HYPE_TEXT = "เห็นคนพูดถึงเยอะ ยังไม่ได้เช็กเอง"
+TYPED_PREFIX = "typed:"
+TYPED_MAX_LENGTH = 200
+
+# Labels describe the state of the evidence. They must never read as "keep
+# holding" or "sell": the organisers pointed out that "still the same" next to a
+# falling stock sounds like advice to hold.
+STATUS_LABELS = {
+    "same": "ยังไม่พบข้อมูลที่ขัดกับเหตุผลนี้",
+    "changed": "พบข้อมูลที่ต่างจากวันที่ซื้อ",
+    "review": "มีข่าวที่เกี่ยวข้องให้อ่าน ไทนี่ยังไม่ได้ตัดสิน",
+    "no_data": "ยังไม่พบข้อมูลของเหตุผลนี้",
+    "uncheckable": "ไทนี่ตรวจข้อนี้ให้ไม่ได้",
+}
+
+DISCLAIMER = "ข้อมูลนี้ช่วยให้ทบทวนเหตุผลของตัวเอง ไม่ใช่คำแนะนำให้ซื้อ ขาย หรือถือ"
+
+
+def reason_options(company: dict) -> list:
+    """Reasons a user can pick for this company, each with how it will be checked."""
+    options = []
+    for group in sorted(company_groups(company) - {"economy"}):
+        if group in BUSINESS_REASON_TEXT:
+            options.append({
+                "id": f"business:{group}",
+                "text": BUSINESS_REASON_TEXT[group],
+                "kind": "news",
+                "checkable": True,
+                "how_checked": f"ดูข่าวเรื่อง{SCENARIOS[group]['label']}ที่ออกมาหลังวันที่ซื้อ",
+            })
+    for key, spec in METRIC_REASONS.items():
+        options.append({"id": key, "text": spec["text"], "kind": "metric", "checkable": True,
+                        "how_checked": spec["how_checked"]})
+    # Every option offered can be checked against data (organiser advice, 3 Dec 2026).
+    # A reason the system cannot check, such as "everyone is talking about it", is typed
+    # by the user and kept as typed. HYPE_ID is still accepted for theses saved earlier.
+    return options
+
+
+def typed_reason_id(text: str) -> str:
+    """Id for a reason the user typed. It is kept and shown back as typed, never judged."""
+    return TYPED_PREFIX + " ".join((text or "").split())[:TYPED_MAX_LENGTH]
+
+
+def _published_day(article: dict) -> Optional[date]:
+    try:
+        return date.fromisoformat((article.get("published_at") or "")[:10])
+    except ValueError:
+        return None
+
+
+def _since(articles: list, start: date, end: date) -> list:
+    out = []
+    for article in articles:
+        day = _published_day(article)
+        if day is not None and start <= day <= end:
+            out.append(article)
+    return out
+
+
+def _brief(article: dict) -> dict:
+    return {
+        "id": article.get("id"),
+        "title": article.get("title"),
+        "source": article.get("source"),
+        "url": article.get("url"),
+        "published": (article.get("published_at") or "")[:10],
+    }
+
+
+def _check_metric(reason_id: str, first, last) -> dict:
+    spec = METRIC_REASONS[reason_id]
+    before, after = getattr(first, spec["metric"]), getattr(last, spec["metric"])
+    result = {"id": reason_id, "text": spec["text"], "kind": "metric", "label": spec["label"], "unit": spec["unit"],
+              "at_buy": before, "latest": after, "at_buy_date": first.day.isoformat(), "latest_date": last.day.isoformat()}
+    if before is None or after is None or before == 0:
+        return {**result, "status": "no_data", "note": f"ไม่มีข้อมูล{spec['label']}ครบทั้งสองวัน"}
+    change = after / before - 1
+    worse = change <= -CHANGE_THRESHOLD if spec["worse_when"] == "down" else change >= CHANGE_THRESHOLD
+    return {**result, "change": change, "status": "changed" if worse else "same",
+            "note": f"ถือว่าเปลี่ยนเมื่อ{spec['label']}ขยับไปในทางที่แย่ลงเกิน {int(CHANGE_THRESHOLD * 100)}%"}
+
+
+def _check_business(reason_id: str, company: dict, articles: list) -> dict:
+    group = reason_id.split(":", 1)[1]
+    text = BUSINESS_REASON_TEXT.get(group, group)
+    terms = SCENARIOS.get(group, {}).get("terms", ())
+    hits = []
+    for item in rank_news(company, articles, limit=len(articles) + 1, level="medium"):
+        article = item["article"]
+        body = ((article.get("title") or "") + " " + (article.get("summary") or "")).casefold()
+        if any(contains(body, term) for term in terms):
+            hits.append(_brief(article))
+    return {"id": reason_id, "text": text, "kind": "news", "news": hits[:5], "news_count": len(hits),
+            "status": "review" if hits else "no_data",
+            "note": "ระบบหาข่าวที่เกี่ยวข้องมาให้อ่าน ยังไม่ได้ตัดสินว่าเหตุผลนี้จริงหรือไม่จริง"
+            if hits else "ยังไม่พบข่าวเรื่องนี้ตั้งแต่วันที่ซื้อ"}
+
+
+def _move_parts(split) -> dict:
+    """The stock's move as parts that add up to it: market, same-sector peers when known, and the company."""
+    stock, market = split.stock_return * 100, split.market_return * 100
+    if split.group_return is None:
+        parts = [{"key": "market", "label": "ทั้งตลาด", "pct": market},
+                 {"key": "company", "label": "ตัวบริษัทเอง", "pct": split.own_return * 100}]
+        explain = (f"หุ้นขยับ {stock:+.1f}% ในช่วงนี้ แบ่งเป็นส่วนที่ขยับตามตลาด {market:+.1f}% "
+                   f"และส่วนของบริษัทเอง {split.own_return * 100:+.1f}% สองส่วนนี้รวมกันเท่ากับที่หุ้นขยับ")
+        how = "ส่วนของตลาดคือผลตอบแทนของตลาดในช่วงเดียวกัน ส่วนของบริษัทเองคือผลตอบแทนของหุ้นลบด้วยส่วนของตลาด"
+        return {"parts": parts, "explain": explain, "how_calculated": how, "group": None}
+    group, company = split.group_return * 100, split.company_return * 100
+    parts = [{"key": "market", "label": "ทั้งตลาด", "pct": market},
+             {"key": "group", "label": f"หุ้นกลุ่ม{split.sector_name}", "pct": group},
+             {"key": "company", "label": "ตัวบริษัทเอง", "pct": company}]
+    explain = (f"หุ้นขยับ {stock:+.1f}% ในช่วงนี้ แบ่งเป็นส่วนที่ขยับตามตลาด {market:+.1f}% "
+               f"ส่วนที่หุ้นกลุ่ม{split.sector_name}ขยับต่างจากตลาด {group:+.1f}% "
+               f"และส่วนของบริษัทเอง {company:+.1f}% สามส่วนนี้รวมกันเท่ากับที่หุ้นขยับ")
+    how = ("ส่วนของตลาดคือผลตอบแทนของตลาดในช่วงเดียวกัน ส่วนของกลุ่มคือผลตอบแทนของหุ้นตัวอื่นในกลุ่มเดียวกัน"
+           "ลบด้วยส่วนของตลาด ส่วนของบริษัทเองคือผลตอบแทนของหุ้นลบด้วยผลตอบแทนของหุ้นตัวอื่นในกลุ่ม")
+    return {"parts": parts, "explain": explain, "how_calculated": how,
+            "group": {"code": split.sector_code, "name": split.sector_name, "peers": list(split.peers),
+                      "peers_pct": split.peers_return * 100,
+                      "method": "หุ้นตัวอื่นในกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด ไม่นับหุ้นตัวที่กำลังเช็ก ไม่ใช่ดัชนีหมวดของ SET"}}
+
+
+def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named: int, related: int,
+           drop_threshold_pct: float, reasons: list) -> list:
+    """What the system did for this check, step by step, for the team and the judges to inspect.
+
+    It names each source and each count but never carries raw rows from the price file.
+    `by` says who did the step: "code" for a calculation, "ai" for a model. No step is "ai" yet.
+    """
+    source = "ไฟล์ราคา SET100 ที่ผู้จัดให้ทีมใช้" if mode == "real" else "ราคาจำลองสำหรับเดโม"
+    how = {"metric": "เทียบตัวเลขวันที่ซื้อกับวันล่าสุด", "news": "หาข่าวเรื่องนี้ในช่วงที่ถือ",
+           "none": "ไม่มีข้อมูลให้ตรวจ", "typed": "เก็บตามที่พิมพ์ ไม่ตรวจ", "unknown": "ไม่รู้จักเหตุผลข้อนี้"}
+    return [
+        {"step": 1, "name": "อ่านราคา", "by": "code", "source": source,
+         "input": f"วันซื้อขายตั้งแต่ {split.start.isoformat()} ถึง {split.end.isoformat()}",
+         "output": f"มีราคา {days_with_price} วัน"},
+        {"step": 2, "name": "คิดว่าหุ้นขยับเท่าไร แล้วแยกเป็นส่วนของตลาด กลุ่ม และบริษัท", "by": "code",
+         "source": source + (" และรายชื่อหุ้นในหมวดจากเว็บ SET" if split.group_return is not None else ""),
+         "input": (f"ราคาปิดที่ปรับแล้วของหุ้น ของหุ้น {split.stocks_in_market_proxy} ตัวที่ใช้แทนตลาด"
+                   + (f" และของหุ้นกลุ่มเดียวกัน {len(split.peers)} ตัว ({' '.join(split.peers)})"
+                      if split.group_return is not None else "")),
+         "output": " ".join(f"{part['label']} {part['pct']:+.1f}%" for part in _move_parts(split)["parts"])
+                   + f" รวม {split.stock_return * 100:+.1f}%"},
+        {"step": 3, "name": "เทียบกับระดับที่ผู้ใช้ตั้งไว้", "by": "code", "source": "สิ่งที่ผู้ใช้จดไว้",
+         "input": f"ผู้ใช้ตั้งไว้ว่าลงเกิน {drop_threshold_pct:g}%",
+         "output": "ถึงระดับที่ตั้งไว้" if split.stock_return * 100 <= -abs(drop_threshold_pct) else "ยังไม่ถึงระดับที่ตั้งไว้"},
+        {"step": 4, "name": "เลือกข่าวที่ออกในช่วงที่ถือ", "by": "code", "source": "ฐานข้อมูลข่าวของ WhyMove",
+         "input": f"ข่าวทั้งหมด {pool} ข่าว", "output": f"อยู่ในช่วงนี้ {window} ข่าว"},
+        {"step": 5, "name": "จับคู่ข่าวกับบริษัท", "by": "code", "source": "คำสำคัญของบริษัทและของกลุ่มธุรกิจ",
+         "input": f"ข่าวในช่วงนี้ {window} ข่าว",
+         "output": f"เอ่ยชื่อบริษัทตรง ๆ {named} ข่าว เกี่ยวกับธุรกิจของบริษัท {related} ข่าว"},
+        {"step": 6, "name": "เทียบกับเหตุผลที่จด", "by": "code", "source": "ผลจากขั้นที่ 1 ถึง 5",
+         "input": f"เหตุผล {len(reasons)} ข้อ",
+         "output": [{"reason": r["text"], "how": how.get(r["kind"], r["kind"]), "result": r["status_label"]}
+                    for r in reasons]},
+        {"step": 7, "name": "ให้ AI อ่านข่าวเทียบกับเหตุผล", "by": "ai", "source": "ยังไม่ได้ต่อ",
+         "input": "ยังไม่มี", "output": "ขั้นนี้ยังไม่ทำงาน ผลทั้งหมดข้างบนมาจากการคำนวณของโค้ด"},
+    ]
+
+
+def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, drop_threshold_pct: float,
+                 articles: list, path: Optional[str] = None) -> dict:
+    """Everything Tiny shows on the day it calls the user back to a holding."""
+    ticker = (company.get("ticker") or "").upper()
+    split = split_move(ticker, bought_on, as_of, path)
+    first, last = endpoints(ticker, bought_on, as_of, path)
+    window = _since(articles, split.start, split.end)
+
+    reasons = []
+    for reason_id in reason_ids:
+        if reason_id in METRIC_REASONS:
+            reasons.append(_check_metric(reason_id, first, last))
+        elif reason_id.startswith("business:"):
+            reasons.append(_check_business(reason_id, company, window))
+        elif reason_id == HYPE_ID:
+            reasons.append({"id": HYPE_ID, "text": HYPE_TEXT, "kind": "none", "status": "uncheckable",
+                            "note": "ไทนี่เก็บข้อนี้ไว้ตามที่เลือก แต่ไม่มีข้อมูลให้ตรวจ"})
+        elif reason_id.startswith(TYPED_PREFIX):
+            typed = reason_id[len(TYPED_PREFIX):].strip()[:TYPED_MAX_LENGTH]
+            reasons.append({"id": reason_id, "text": typed, "kind": "typed", "status": "uncheckable",
+                            "note": "เหตุผลที่คุณพิมพ์เอง ไทนี่เก็บและแสดงตามที่พิมพ์ โดยไม่ตัดสิน"})
+        else:
+            reasons.append({"id": reason_id, "text": reason_id, "kind": "unknown", "status": "no_data",
+                            "note": "ไม่รู้จักเหตุผลข้อนี้"})
+
+    for reason in reasons:
+        reason["status_label"] = STATUS_LABELS.get(reason["status"], reason["status"])
+        reason["data_date"] = split.end.isoformat()
+
+    named = rank_news(company, window, limit=len(window) + 1, level="strict")
+    related = rank_news(company, window, limit=len(window) + 1, level="medium")
+    groups = sorted({g for item in related for g in item["groups"]})
+    impact = [{
+        "group": group,
+        "label": SCENARIOS[group]["label"],
+        "explanation": SCENARIOS[group]["effect"],
+        "to_check": SCENARIOS[group]["check"],
+        "assumption": "เป็นคำอธิบายทั่วไปของธุรกิจกลุ่มนี้ ยังไม่ได้ยืนยันกับข้อมูลของบริษัทนี้โดยตรง",
+        "based_on_news": sum(1 for item in related if group in item["groups"]),
+    } for group in groups]
+
+    return {
+        "ticker": ticker,
+        "company": company.get("name"),
+        "period": {"start": split.start.isoformat(), "end": split.end.isoformat()},
+        "data_mode": data_mode(path),
+        "rule": {
+            "type": "price_drop",
+            "threshold_pct": drop_threshold_pct,
+            "change_pct": split.stock_return * 100,
+            "hit": split.stock_return * 100 <= -abs(drop_threshold_pct),
+        },
+        "reasons": reasons,
+        "evidence": {
+            "relevance": {"news": [_brief(item["article"]) for item in named[:5]], "count": len(named),
+                          "meaning": "ข่าวที่เอ่ยชื่อบริษัทหรือชื่อย่อหุ้นตรง ๆ ตั้งแต่วันที่ซื้อ"},
+            "potential_impact": impact,
+            "market": {
+                "stock_pct": split.stock_return * 100,
+                "market_pct": split.market_return * 100,
+                "own_pct": split.own_return * 100,
+                "stocks_in_market_proxy": split.stocks_in_market_proxy,
+                "method": split.market_method,
+                # The parts are shares of one move, not separate index moves.
+                **_move_parts(split),
+            },
+        },
+        "trace": _trace(split, data_mode(path), len(load_prices(ticker, split.start, split.end, path)),
+                        len(articles), len(window), len(named), len(related), drop_threshold_pct, reasons),
+        "limits": [
+            "ตัวเลขตลาดคิดจากหุ้นในไฟล์ราคา ไม่ใช่ดัชนี SET",
+            ("ส่วนของกลุ่มคิดจากหุ้นกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ไม่ใช่ดัชนีหมวดของ SET และรายชื่อกลุ่มเป็นของวันที่ 3 ธ.ค. 2569"
+             if split.group_return is not None else "ยังไม่ได้แยกส่วนของกลุ่มอุตสาหกรรมสำหรับหุ้นตัวนี้"),
+            "การจับคู่ข่าวใช้คำสำคัญ ยังไม่ได้ใช้ AI",
+        ],
+        "disclaimer": DISCLAIMER,
+    }
+
+
+__all__ = ["reason_options", "check_thesis", "typed_reason_id", "PriceDataUnavailable", "CHANGE_THRESHOLD", "STATUS_LABELS"]

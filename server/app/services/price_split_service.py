@@ -1,0 +1,272 @@
+"""Split a stock's move into the market's part and the company's own part.
+
+Used by the Tiny concept: when a holding falls, show how much of the fall came
+with the whole market and how much belongs to the company itself.
+
+Data source
+-----------
+The organiser-provided SET100 end-of-day file (SETSMART fields). That file is
+for use inside the team only. It must stay outside this repository and outside
+any deployment that outsiders can reach. Its location is read from the
+``SET100_EOD_CSV`` environment variable.
+
+Every read goes through ``load_prices``. When a licensed API replaces the file,
+only that function needs to change.
+
+Rules
+-----
+- Never fabricate prices. Missing data raises ``PriceDataUnavailable``.
+- Days with no trading (totalVolume of 0) are dropped before any calculation.
+- Returns use ``adjClose`` (adjusted for splits, not for cash dividends).
+- The market figure is a proxy built from the stocks in the file, weighted by
+  market value at the start date. It is not the SET index.
+"""
+
+import csv
+import json
+import os
+from dataclasses import asdict, dataclass
+from datetime import date, timedelta
+from functools import lru_cache
+from typing import Optional
+
+ENV_VAR = "SET100_EOD_CSV"
+# Made-up prices shipped with the repository, used when the real file is not
+# configured (for example on the public demo). Never real market data.
+DEMO_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                         "data", "demo", "prices_demo_mock.csv")
+# How far from the requested date we accept the nearest trading day.
+MAX_GAP_DAYS = 10
+# Public list of which stocks sit in which SET sector (see the file for its source and date).
+SECTOR_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                           "data", "reference", "set_sectors.json")
+# Fewer same-sector stocks than this in the price file and we do not report a sector part.
+MIN_PEERS = 3
+
+
+class PriceDataUnavailable(Exception):
+    """The price file is missing, or it has no usable rows for the request."""
+
+
+@dataclass(frozen=True)
+class PriceRow:
+    day: date
+    adj_close: float
+    market_cap: float
+    pe: Optional[float] = None
+    pbv: Optional[float] = None
+    dividend_yield: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class MoveSplit:
+    symbol: str
+    start: date
+    end: date
+    stock_return: float
+    market_return: float
+    own_return: float
+    stocks_in_market_proxy: int
+    market_method: str = (
+        "Proxy from the stocks in the SET100 file, weighted by market value "
+        "at the start date. Not the SET index."
+    )
+    # Filled only when enough same-sector stocks are in the price file. Then
+    # market_return + group_return + company_return == stock_return.
+    sector_code: Optional[str] = None
+    sector_name: Optional[str] = None
+    peers: tuple = ()
+    peers_return: Optional[float] = None
+    group_return: Optional[float] = None
+    company_return: Optional[float] = None
+
+    def as_dict(self) -> dict:
+        data = asdict(self)
+        data["start"] = self.start.isoformat()
+        data["end"] = self.end.isoformat()
+        return data
+
+
+def _resolve_path(path: Optional[str]) -> str:
+    chosen = path or os.getenv(ENV_VAR)
+    if not chosen and os.path.isfile(DEMO_FILE):
+        chosen = DEMO_FILE
+    if not chosen:
+        raise PriceDataUnavailable(
+            f"Set {ENV_VAR} to the organiser's SET100 CSV file (kept outside the repository)."
+        )
+    chosen = os.path.expanduser(chosen)
+    if not os.path.isfile(chosen):
+        raise PriceDataUnavailable(f"Price file not found: {chosen}")
+    return chosen
+
+
+def _to_float(value: Optional[str]) -> Optional[float]:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+@lru_cache(maxsize=4)
+def _read_file(path: str, modified: float) -> dict:
+    """Read the whole file once per version. ``modified`` busts the cache when the file changes."""
+    by_symbol: dict = {}
+    with open(path, newline="", encoding="utf-8-sig") as handle:
+        for row in csv.DictReader(handle):
+            volume = _to_float(row.get("totalVolume"))
+            adj_close = _to_float(row.get("adjClose"))
+            if not volume or volume <= 0 or adj_close is None or adj_close <= 0:
+                continue
+            try:
+                day = date.fromisoformat((row.get("date") or "")[:10])
+            except ValueError:
+                continue
+            symbol = (row.get("symbol") or "").strip().upper()
+            if not symbol:
+                continue
+            by_symbol.setdefault(symbol, []).append(
+                PriceRow(
+                    day=day,
+                    adj_close=adj_close,
+                    market_cap=_to_float(row.get("marketCap")) or 0.0,
+                    pe=_to_float(row.get("pe")),
+                    pbv=_to_float(row.get("pbv")),
+                    dividend_yield=_to_float(row.get("dividendYield")),
+                )
+            )
+    for rows in by_symbol.values():
+        rows.sort(key=lambda r: r.day)
+    return by_symbol
+
+
+def _all_prices(path: Optional[str] = None) -> dict:
+    resolved = _resolve_path(path)
+    return _read_file(resolved, os.path.getmtime(resolved))
+
+
+def data_mode(path: Optional[str] = None) -> str:
+    """'mock' when the bundled made-up file is in use, otherwise 'real'."""
+    return "mock" if os.path.abspath(_resolve_path(path)) == os.path.abspath(DEMO_FILE) else "real"
+
+
+def endpoints(symbol: str, start: date, end: date, path: Optional[str] = None):
+    """First trading row on or after start and last on or before end, or None."""
+    rows = _all_prices(path).get(symbol.strip().upper())
+    return _endpoints(rows, start, end) if rows else None
+
+
+def load_prices(symbol: str, start: date, end: date, path: Optional[str] = None) -> list:
+    """Trading-day rows for one symbol between two dates, oldest first."""
+    rows = _all_prices(path).get(symbol.strip().upper(), [])
+    return [r for r in rows if start <= r.day <= end]
+
+
+def _first_on_or_after(rows: list, day: date) -> Optional[PriceRow]:
+    limit = day + timedelta(days=MAX_GAP_DAYS)
+    for r in rows:
+        if day <= r.day <= limit:
+            return r
+    return None
+
+
+def _last_on_or_before(rows: list, day: date) -> Optional[PriceRow]:
+    limit = day - timedelta(days=MAX_GAP_DAYS)
+    for r in reversed(rows):
+        if limit <= r.day <= day:
+            return r
+    return None
+
+
+def _endpoints(rows: list, start: date, end: date):
+    first, last = _first_on_or_after(rows, start), _last_on_or_before(rows, end)
+    if first is None or last is None or last.day <= first.day:
+        return None
+    return first, last
+
+
+def market_proxy_return(start: date, end: date, path: Optional[str] = None) -> tuple:
+    """Return of the market proxy and how many stocks it used."""
+    weighted, total_weight, used = 0.0, 0.0, 0
+    for rows in _all_prices(path).values():
+        ends = _endpoints(rows, start, end)
+        if ends is None:
+            continue
+        first, last = ends
+        if first.market_cap <= 0:
+            continue
+        weighted += (last.adj_close / first.adj_close - 1) * first.market_cap
+        total_weight += first.market_cap
+        used += 1
+    if used == 0 or total_weight <= 0:
+        raise PriceDataUnavailable(f"No stocks with prices between {start} and {end}.")
+    return weighted / total_weight, used
+
+
+@lru_cache(maxsize=1)
+def _sectors() -> dict:
+    if not os.path.isfile(SECTOR_FILE):
+        return {}
+    with open(SECTOR_FILE, encoding="utf-8") as handle:
+        return json.load(handle).get("sectors", {})
+
+
+def sector_of(symbol: str) -> Optional[tuple]:
+    """(sector code, Thai name, member symbols) for a stock, or None when we have no list for it."""
+    symbol = symbol.strip().upper()
+    for code, sector in _sectors().items():
+        if symbol in sector.get("symbols", []):
+            return code, sector.get("name_th", code), list(sector["symbols"])
+    return None
+
+
+def peers_return(symbol: str, start: date, end: date, path: Optional[str] = None) -> Optional[tuple]:
+    """Return of the other stocks in the same sector that are in the price file.
+
+    The stock itself is left out, otherwise a large stock would mostly be compared with itself.
+    Returns (return, peer symbols used, sector code, sector name), or None when there are too few peers.
+    """
+    found = sector_of(symbol)
+    if found is None:
+        return None
+    code, name, members = found
+    prices = _all_prices(path)
+    weighted, total_weight, used = 0.0, 0.0, []
+    for member in members:
+        if member == symbol.strip().upper() or member not in prices:
+            continue
+        ends = _endpoints(prices[member], start, end)
+        if ends is None or ends[0].market_cap <= 0:
+            continue
+        first, last = ends
+        weighted += (last.adj_close / first.adj_close - 1) * first.market_cap
+        total_weight += first.market_cap
+        used.append(member)
+    if len(used) < MIN_PEERS or total_weight <= 0:
+        return None
+    return weighted / total_weight, tuple(used), code, name
+
+
+def split_move(symbol: str, start: date, end: date, path: Optional[str] = None) -> MoveSplit:
+    """How much of the stock's move came with the market, and how much is its own."""
+    symbol = symbol.strip().upper()
+    rows = _all_prices(path).get(symbol)
+    if not rows:
+        raise PriceDataUnavailable(f"No prices for {symbol} in the file.")
+    ends = _endpoints(rows, start, end)
+    if ends is None:
+        raise PriceDataUnavailable(f"{symbol} has no trading days near {start} and {end}.")
+    first, last = ends
+    stock_return = last.adj_close / first.adj_close - 1
+    market_return, used = market_proxy_return(first.day, last.day, path)
+    base = dict(symbol=symbol, start=first.day, end=last.day, stock_return=stock_return,
+                market_return=market_return, own_return=stock_return - market_return,
+                stocks_in_market_proxy=used)
+    group = peers_return(symbol, first.day, last.day, path)
+    if group is None:
+        return MoveSplit(**base)
+    peer_return, peers, code, name = group
+    return MoveSplit(**base, sector_code=code, sector_name=name, peers=peers, peers_return=peer_return,
+                     group_return=peer_return - market_return, company_return=stock_return - peer_return)

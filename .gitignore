@@ -22,3 +22,6 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+# Organiser price data (team-internal, never commit) and stray env files
+SET100_EOD_*
+.env.neon*

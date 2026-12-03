@@ -2,7 +2,7 @@ from fastapi import FastAPI
 
 from app.database import Base, engine
 import app.models  # noqa: F401  (registers all models with Base.metadata)
-from app.api import health, companies, industries, news, events, financials, market, assessments, insights
+from app.api import health, companies, industries, news, events, financials, market, assessments, insights, tiny
 
 app = FastAPI(
     title="AI Investment Impact Radar",
@@ -26,3 +26,4 @@ app.include_router(financials.router, prefix="/api")
 app.include_router(market.router, prefix="/api")
 app.include_router(assessments.router, prefix="/api")
 app.include_router(insights.router, prefix="/api")
+app.include_router(tiny.router, prefix="/api")

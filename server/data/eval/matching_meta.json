@@ -1,0 +1,12 @@
+{
+  "seed": 20261203,
+  "per_tier": 20,
+  "companies": 10,
+  "articles_after_removing_repeats": 351,
+  "pool_pairs_per_tier": {
+    "strict": 1,
+    "medium": 68,
+    "loose": 184,
+    "none": 3257
+  }
+}

@@ -102,8 +102,8 @@ def passes_level(direct, matches, level):
     return bool(matches)
 
 
-def rank_news(company, articles, limit=8, level="loose"):
-    """Deterministic shortlist; no language model, sentiment inference or random scores."""
+def company_groups(company):
+    """Business keyword groups that apply to one company, always including the economy group."""
     ticker = (company.get("ticker") or "").lower()
     profile = " ".join(str(company.get(k) or "") for k in ("industry_name", "sector", "description")).lower()
     groups = set()
@@ -122,6 +122,13 @@ def rank_news(company, articles, limit=8, level="loose"):
     if ticker == "cpall" or any(x in profile for x in ("commerce", "consumer", "retail", "ค้าปลีก")):
         groups.add("retail")
     groups.add("economy")
+    return groups
+
+
+def rank_news(company, articles, limit=8, level="loose"):
+    """Deterministic shortlist; no language model, sentiment inference or random scores."""
+    ticker = (company.get("ticker") or "").lower()
+    groups = company_groups(company)
     ranked, seen = [], set()
     for article in articles:
         title = article.get("title") or ""

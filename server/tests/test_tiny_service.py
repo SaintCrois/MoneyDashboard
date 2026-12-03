@@ -1,0 +1,176 @@
+"""Tests for Tiny's reason options and the thesis check. No database, no real prices."""
+
+import os
+import sys
+from datetime import date
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from app.services.tiny_service import (  # noqa: E402
+    DISCLAIMER,
+    STATUS_LABELS,
+    check_thesis,
+    reason_options,
+    typed_reason_id,
+)
+
+AOT = {"ticker": "AOT", "name": "Airports of Thailand", "industry_name": "Tourism",
+       "sector": "Transportation & Logistics", "description": ""}
+
+HEADER = "date,symbol,totalVolume,adjClose,marketCap,pe,pbv,dividendYield\n"
+
+
+@pytest.fixture
+def price_file(tmp_path):
+    rows = [
+        # AOT falls 20%; dividend yield drops from 4.0 to 2.0, P/E falls
+        "2026-06-01,AOT,1000,100,300,20,2.0,4.0",
+        "2026-06-30,AOT,1000,80,240,16,1.6,2.0",
+        # BBB rises 10%
+        "2026-06-01,BBB,500,50,100,10,1.0,3.0",
+        "2026-06-30,BBB,500,55,110,11,1.1,3.0",
+        # CCC flat, and has no dividend figure
+        "2026-06-01,CCC,200,10,100,8,0.9,",
+        "2026-06-30,CCC,200,10,100,8,0.9,",
+    ]
+    path = tmp_path / "prices.csv"
+    path.write_text(HEADER + "\n".join(rows) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def _article(i, title, day, summary=""):
+    return {"id": i, "title": title, "summary": summary, "source": "test", "url": f"http://x/{i}",
+            "published_at": f"{day}T08:00:00"}
+
+
+ARTICLES = [
+    _article(1, "AOT passenger numbers fall at main airport", "2026-06-10"),
+    _article(2, "Tourism arrivals and flight bookings recover", "2026-06-15"),
+    _article(3, "AOT wins award", "2026-05-01"),            # before the purchase, must be ignored
+    _article(4, "Completely unrelated cooking story", "2026-06-12"),
+]
+
+
+def test_reason_options_fit_the_company():
+    ids = [r["id"] for r in reason_options(AOT)]
+    assert "business:tourism" in ids
+    assert "business:banking" not in ids
+    assert {"dividend", "cheap_pe", "cheap_pbv"} <= set(ids)
+    assert all(r["how_checked"] for r in reason_options(AOT))
+
+
+def test_check_reports_the_rule_and_the_three_evidence_levels(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "business:tourism", "hype"],
+                          15, ARTICLES, path=price_file)
+    assert result["rule"]["hit"] is True
+    assert result["rule"]["change_pct"] == pytest.approx(-20)
+
+    market = result["evidence"]["market"]
+    assert market["market_pct"] + market["own_pct"] == pytest.approx(market["stock_pct"])
+
+    named = [n["id"] for n in result["evidence"]["relevance"]["news"]]
+    assert named == [1]                                      # article 3 predates the purchase
+
+    assert any(i["group"] == "tourism" for i in result["evidence"]["potential_impact"])
+    assert all(i["assumption"] for i in result["evidence"]["potential_impact"])
+    assert result["disclaimer"] == DISCLAIMER
+
+
+def test_metric_reason_is_flagged_only_when_it_moves_the_unfavourable_way(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "cheap_pe"], 15, [], path=price_file)
+    by_id = {r["id"]: r for r in result["reasons"]}
+    assert by_id["dividend"]["status"] == "changed"          # yield halved
+    assert by_id["dividend"]["at_buy"] == 4.0 and by_id["dividend"]["latest"] == 2.0
+    assert by_id["cheap_pe"]["status"] == "same"             # P/E went down, which is not worse for this reason
+
+
+def test_missing_figures_are_reported_as_no_data(price_file):
+    company = {"ticker": "CCC", "name": "C Co", "industry_name": "", "sector": "", "description": ""}
+    result = check_thesis(company, date(2026, 6, 1), date(2026, 6, 30), ["dividend"], 15, [], path=price_file)
+    assert result["reasons"][0]["status"] == "no_data"
+    assert result["rule"]["hit"] is False
+
+
+def test_business_reason_lists_news_without_judging_it(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["business:tourism"], 15, ARTICLES, path=price_file)
+    reason = result["reasons"][0]
+    assert reason["status"] == "review"
+    assert {n["id"] for n in reason["news"]} == {1, 2}
+
+
+def test_hype_reason_is_marked_uncheckable(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["hype"], 15, [], path=price_file)
+    assert result["reasons"][0]["status"] == "uncheckable"
+
+
+def test_no_advice_words_in_the_output(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "business:tourism", "hype"],
+                          15, ARTICLES, path=price_file)
+    text = str({k: v for k, v in result.items() if k != "disclaimer"})
+    for word in ("ควรซื้อ", "ควรขาย", "ควรถือ", "แนะนำให้ซื้อ", "แนะนำให้ขาย"):
+        assert word not in text
+
+
+def test_status_labels_describe_evidence_and_never_sound_like_holding_advice(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "cheap_pe", "hype"], 15, [], path=price_file)
+    labels = {r["id"]: r["status_label"] for r in result["reasons"]}
+    assert labels["cheap_pe"] == "ยังไม่พบข้อมูลที่ขัดกับเหตุผลนี้"
+    assert labels["hype"] == "ไทนี่ตรวจข้อนี้ให้ไม่ได้"
+    assert all(r["data_date"] == "2026-06-30" for r in result["reasons"])
+    for label in STATUS_LABELS.values():
+        assert "เหมือนเดิม" not in label and "ถือ" not in label
+
+
+def test_a_reason_the_user_typed_is_kept_as_typed_and_not_judged(price_file):
+    reason_id = typed_reason_id("  เพื่อนที่ทำงานสนามบินบอกว่าคนเยอะขึ้น  ")
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [reason_id], 15, [], path=price_file)
+    reason = result["reasons"][0]
+    assert reason["text"] == "เพื่อนที่ทำงานสนามบินบอกว่าคนเยอะขึ้น"
+    assert reason["kind"] == "typed" and reason["status"] == "uncheckable"
+
+
+def test_market_figures_say_they_are_parts_of_one_move(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, [], path=price_file)
+    market = result["evidence"]["market"]
+    assert "รวมกันเท่ากับที่หุ้นขยับ" in market["explain"]
+    assert market["how_calculated"]
+
+
+def test_every_reason_option_offered_can_be_checked():
+    options = reason_options(AOT)
+    assert options and all(o["checkable"] is True for o in options)
+    assert "hype" not in [o["id"] for o in options]
+
+
+def test_trace_lists_every_step_with_its_source_and_who_did_it(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "business:tourism"], 15,
+                          ARTICLES, path=price_file)
+    trace = result["trace"]
+    assert [step["step"] for step in trace] == list(range(1, len(trace) + 1))
+    assert all(step["source"] and step["by"] in ("code", "ai") for step in trace)
+    assert trace[0]["output"] == "มีราคา 2 วัน"
+    assert trace[3]["input"] == "ข่าวทั้งหมด 4 ข่าว" and trace[3]["output"] == "อยู่ในช่วงนี้ 3 ข่าว"
+    assert [row["reason"] for row in trace[5]["output"]] == [r["text"] for r in result["reasons"]]
+
+
+def test_trace_does_not_claim_ai_work_that_has_not_been_built(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend"], 15, ARTICLES, path=price_file)
+    ai_steps = [step for step in result["trace"] if step["by"] == "ai"]
+    assert len(ai_steps) == 1 and "ยังไม่ทำงาน" in ai_steps[0]["output"]
+
+
+def test_trace_carries_no_raw_rows_from_the_price_file(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend"], 15, ARTICLES, path=price_file)
+    text = str(result["trace"])
+    for raw in ("adjClose", "adj_close", "marketCap", "market_cap", "totalVolume"):
+        assert raw not in text
+
+
+def test_parts_listed_in_the_card_add_up_to_the_stock_move(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, [], path=price_file)
+    market = result["evidence"]["market"]
+    assert sum(part["pct"] for part in market["parts"]) == pytest.approx(market["stock_pct"])
+    assert [part["key"] for part in market["parts"]] == ["market", "company"]   # no same-sector peers in this file
+    assert market["group"] is None
