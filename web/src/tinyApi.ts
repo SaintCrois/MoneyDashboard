@@ -98,6 +98,18 @@ export interface CheckResult {
   disclaimer: string;
 }
 
+/** What the system reads, for the behind-the-scenes view. Counts and dates only. */
+export interface Inventory {
+  sources: {
+    prices: { mode: "mock" | "real"; stocks: number; first_day: string | null; last_day: string | null };
+    news: { articles: number; first_day: string | null; last_day: string | null; outlets: number };
+    sectors: { sectors: { code: string; name: string; stocks: number }[]; source: string | null; read_on: string | null };
+    companies: number;
+  };
+  ai: { connected: boolean; note: string };
+  storage: string;
+}
+
 /** A reason the user recorded: an option from the list, or text they typed. */
 export interface NotedReason {
   id: string;
@@ -125,6 +137,7 @@ async function json<T>(res: Response): Promise<T> {
 
 export const tinyApi = {
   demo: () => fetch("/api/tiny/demo").then((r) => json<Demo>(r)),
+  pipeline: () => fetch("/api/tiny/pipeline").then((r) => json<Inventory>(r)),
   reasons: (ticker: string) =>
     fetch(`/api/tiny/reasons/${encodeURIComponent(ticker)}`).then((r) =>
       json<{ ticker: string; company: string; reasons: ReasonOption[] }>(r),

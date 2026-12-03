@@ -233,6 +233,29 @@ def worst_window(symbol: str, max_days: int = 90, path: Optional[str] = None) ->
     return _worst_window(resolved, os.path.getmtime(resolved), symbol.strip().upper(), max_days)
 
 
+def price_inventory(path: Optional[str] = None) -> dict:
+    """What the price file in use holds: how many stocks and which days. No prices."""
+    prices = _all_prices(path)
+    days = [row.day for rows in prices.values() for row in (rows[0], rows[-1])] if prices else []
+    return {
+        "mode": data_mode(path),
+        "stocks": len(prices),
+        "first_day": min(days).isoformat() if days else None,
+        "last_day": max(days).isoformat() if days else None,
+    }
+
+
+def sector_inventory() -> dict:
+    """Which sector lists are recorded, where they came from and when they were read."""
+    if not os.path.isfile(SECTOR_FILE):
+        return {"sectors": [], "source": None, "read_on": None}
+    with open(SECTOR_FILE, encoding="utf-8") as handle:
+        doc = json.load(handle)
+    return {"sectors": [{"code": code, "name": sector.get("name_th", code), "stocks": len(sector.get("symbols", []))}
+                        for code, sector in doc.get("sectors", {}).items()],
+            "source": doc.get("source"), "read_on": doc.get("read_on")}
+
+
 @lru_cache(maxsize=1)
 def _sectors() -> dict:
     if not os.path.isfile(SECTOR_FILE):

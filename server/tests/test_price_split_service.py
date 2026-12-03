@@ -147,3 +147,12 @@ def test_worst_window_finds_the_steepest_fall_inside_the_day_limit(tmp_path):
     start, end, change = worst_window("ZED", 1, str(path))    # only next-day moves allowed
     assert (start, end) == (date(2026, 6, 4), date(2026, 6, 5))
     assert worst_window("NOPE", 90, str(path)) is None
+
+
+def test_price_inventory_reports_counts_and_days_but_no_prices(price_file):
+    from app.services.price_split_service import price_inventory
+
+    inventory = price_inventory(price_file)
+    assert inventory["mode"] == "real" and inventory["stocks"] >= 2
+    assert inventory["first_day"] <= inventory["last_day"]
+    assert set(inventory) == {"mode", "stocks", "first_day", "last_day"}

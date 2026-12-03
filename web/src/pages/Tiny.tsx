@@ -11,6 +11,7 @@ import {
   type CheckResult,
   type Demo,
   type DemoStock,
+  type Inventory,
   type Note,
   type NotedReason,
   type ReasonOption,
@@ -30,6 +31,27 @@ type Msg =
 
 /** Omit that keeps each member of a union separate. */
 type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** One call to the backend, shown in the behind-the-scenes view. */
+interface Call {
+  id: number;
+  label: string;
+  ms: number;
+  ok: boolean;
+  summary: string;
+}
+
+/** What the chat has gathered so far and what the system did with it. */
+interface Behind {
+  ticker: string | null;
+  bought: string | null;
+  reasons: NotedReason[];
+  threshold: number | null;
+  step: Step;
+  result: CheckResult | null;
+}
+
+const EMPTY_BEHIND: Behind = { ticker: null, bought: null, reasons: [], threshold: null, step: "stock", result: null };
 
 interface LastCheck {
   ticker: string;
@@ -311,7 +333,17 @@ const OPENING: Msg[] = [
   { id: 2, from: "tiny", kind: "text", text: "เพิ่งซื้อหุ้นตัวไหนมา" },
 ];
 
-function Chat({ demo, onSaved }: { demo: Demo; onSaved: (note: Note) => void }) {
+function Chat({
+  demo,
+  onSaved,
+  onBehind,
+  onCall,
+}: {
+  demo: Demo;
+  onSaved: (note: Note) => void;
+  onBehind: (patch: Partial<Behind>) => void;
+  onCall: (call: Omit<Call, "id">) => void;
+}) {
   const [msgs, setMsgs] = useState<Msg[]>(OPENING);
   const [step, setStep] = useState<Step>("stock");
   const [stock, setStock] = useState<DemoStock | null>(null);
@@ -342,14 +374,45 @@ function Chat({ demo, onSaved }: { demo: Demo; onSaved: (note: Note) => void }) 
     }
   }, [msgs.length, step]);
 
+  // Tell the behind-the-scenes view what has been gathered so far.
+  useEffect(() => {
+    onBehind({
+      ticker: stock?.ticker ?? null,
+      bought: stock && step !== "stock" ? bought : null,
+      reasons: picked,
+      threshold: note?.threshold ?? null,
+      step,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stock, bought, picked, note, step]);
+
+  /** Run a backend call and report how long it took and what came back. */
+  function timed<T>(label: string, run: () => Promise<T>, describe: (data: T) => string): Promise<T> {
+    const started = performance.now();
+    return run().then(
+      (data) => {
+        onCall({ label, ms: Math.round(performance.now() - started), ok: true, summary: describe(data) });
+        return data;
+      },
+      (error) => {
+        onCall({ label, ms: Math.round(performance.now() - started), ok: false, summary: "ไม่สำเร็จ" });
+        throw error;
+      },
+    );
+  }
+
   function chooseStock(choice: DemoStock) {
     startedAt.current = Date.now();
+    onBehind({ result: null });
     setStock(choice);
     setBought(choice.window.start);
     setOptions(null);
     setPicked([]);
-    tinyApi
-      .reasons(choice.ticker)
+    timed(
+      `GET /api/tiny/reasons/${choice.ticker}`,
+      () => tinyApi.reasons(choice.ticker),
+      (data) => `ได้เหตุผลที่เช็กได้ ${data.reasons.length} ข้อ`,
+    )
       .then((data) => setOptions(data.reasons))
       .catch(() => setOptions([]));
     push(
@@ -433,10 +496,14 @@ function Chat({ demo, onSaved }: { demo: Demo; onSaved: (note: Note) => void }) 
     }
     push({ from: "me", kind: "text", text: `ข้ามไป ${thaiDate(asOf)}` });
     setStep("checking");
-    tinyApi
-      .check(note, asOf)
+    timed(
+      "POST /api/tiny/check",
+      () => tinyApi.check(note, asOf),
+      (result) => `ราคา${movedPct(result.rule.change_pct)} ทำครบ ${result.trace.length} ขั้น`,
+    )
       .then((result) => {
         const { change_pct: change, hit, threshold_pct: threshold } = result.rule;
+        onBehind({ result });
         setLast({ ticker: result.ticker, period: result.period, data_mode: result.data_mode, trace: result.trace });
         push(
           {
@@ -670,6 +737,124 @@ function Chat({ demo, onSaved }: { demo: Demo; onSaved: (note: Note) => void }) 
   );
 }
 
+/* ------------------------------------------------------------------ behind the scenes */
+
+function dayRange(first: string | null, last: string | null) {
+  return first && last ? `${thaiDate(first)} ถึง ${thaiDate(last)}` : "ยังไม่มีข้อมูล";
+}
+
+export function Sources({ inventory }: { inventory: Inventory }) {
+  const { prices, news, sectors } = inventory.sources;
+  return (
+    <ul className="tn-sources">
+      <li>
+        <strong>ราคาหุ้นรายวัน</strong>
+        <span>
+          {prices.stocks} หุ้น {dayRange(prices.first_day, prices.last_day)}
+        </span>
+        <DataPill mode={prices.mode} />
+      </li>
+      <li>
+        <strong>ข่าว</strong>
+        <span>
+          {news.articles} ข่าว จาก {news.outlets} สำนัก {dayRange(news.first_day, news.last_day)}
+        </span>
+        <span className="tn-pill tn-pill-quiet">ระบบข่าวของ WhyMove</span>
+      </li>
+      <li>
+        <strong>รายชื่อหุ้นในหมวดธุรกิจ</strong>
+        <span>
+          {sectors.sectors.length} หมวด{sectors.read_on ? ` อ่านจากเว็บ SET เมื่อ ${thaiDate(sectors.read_on)}` : ""}
+        </span>
+        <span className="tn-pill tn-pill-quiet">ข้อมูลสาธารณะ</span>
+      </li>
+      <li>
+        <strong>สิ่งที่ผู้ใช้จด</strong>
+        <span>{inventory.storage}</span>
+        <span className="tn-pill tn-pill-quiet">อยู่ในเครื่องผู้ใช้</span>
+      </li>
+    </ul>
+  );
+}
+
+function BehindPanel({ inventory, behind, calls }: { inventory: Inventory | null; behind: Behind; calls: Call[] }) {
+  const trace = behind.result?.trace;
+  const waiting = behind.step === "checking" ? "กำลังทำ" : "รอผู้ใช้ข้ามไปวันที่จะเช็ก";
+  return (
+    <section className="tn-panel tn-behind" aria-label="เบื้องหลังของระบบ">
+      <header>
+        <h2>เบื้องหลัง ระบบกำลังทำอะไร</h2>
+        <p className="tn-fine">ช่องนี้ขยับตามที่กดในแชต สำหรับคนที่อยากรู้ว่าไทนี่ทำงานยังไง</p>
+      </header>
+
+      <h3>สิ่งที่แชตเก็บได้ และจะส่งไปเช็ก</h3>
+      <dl className="tn-draft">
+        <dt>หุ้น</dt>
+        <dd>{behind.ticker ?? "รอผู้ใช้เลือก"}</dd>
+        <dt>วันที่ซื้อ</dt>
+        <dd>{behind.bought ? thaiDate(behind.bought) : "รอผู้ใช้เลือก"}</dd>
+        <dt>เหตุผล</dt>
+        <dd>
+          {behind.reasons.length
+            ? behind.reasons.map((reason) => `${reason.text}${reason.typed ? " (พิมพ์เอง)" : ""}`).join(" กับ ")
+            : "รอผู้ใช้เลือก"}
+        </dd>
+        <dt>ระดับที่ตั้ง</dt>
+        <dd>{behind.threshold ? `ลงเกิน ${behind.threshold}%` : "รอผู้ใช้เลือก"}</dd>
+      </dl>
+
+      <h3>เจ็ดขั้นของการเช็ก</h3>
+      <ol className="tn-flow">
+        {PIPELINE.map(([name, , reads], index) => {
+          const done = trace?.[index];
+          const isAi = index === PIPELINE.length - 1;
+          const output = done ? (typeof done.output === "string" ? done.output : `เทียบแล้ว ${done.output.length} ข้อ`) : waiting;
+          return (
+            <li key={name} className={done ? (isAi ? "is-ai" : "is-done") : "is-wait"}>
+              <span className="tn-trace-n">{index + 1}</span>
+              <div>
+                <p className="tn-flow-name">
+                  {name}
+                  <span className={`tn-pill ${isAi ? "tn-pill-flag" : "tn-pill-quiet"}`}>{isAi ? "AI ยังไม่ต่อ" : "โค้ด"}</span>
+                </p>
+                <p className="tn-fine">อ่านจาก {reads}</p>
+                <p className="tn-flow-out">{output}</p>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      <h3>การเรียกระบบข้างหลัง</h3>
+      {calls.length ? (
+        <ul className="tn-calls">
+          {calls.map((call) => (
+            <li key={call.id}>
+              <code>{call.label}</code>
+              <span>
+                {call.summary} ใช้ {call.ms} มิลลิวินาที
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="tn-fine">ยังไม่มีการเรียก เริ่มจากเลือกหุ้นในแชต</p>
+      )}
+
+      <h3>ข้อมูลที่ระบบอ่าน</h3>
+      {inventory ? <Sources inventory={inventory} /> : <p className="tn-fine">กำลังนับข้อมูลที่มี</p>}
+
+      <p className="tn-fine">
+        ของจำลองในต้นแบบ: LINE บัญชี Trinity ผู้แนะนำการลงทุน และการที่ไทนี่ทักมาเอง ซึ่งในต้นแบบผู้ใช้กดข้ามวันเอง
+      </p>
+      <a className="tn-link" href="#/how">
+        ดูรายละเอียดของทุกขั้น
+        <ArrowRight aria-hidden size={14} />
+      </a>
+    </section>
+  );
+}
+
 /* ------------------------------------------------------------------ pages */
 
 function LoadGate({ children }: { children: (demo: Demo) => ReactNode }) {
@@ -690,6 +875,11 @@ function LoadGate({ children }: { children: (demo: Demo) => ReactNode }) {
 
 export function TinyPage() {
   const [notes, setNotes] = useStored<Note[]>("tiny.notes", []);
+  const [inventory] = useLoad(() => tinyApi.pipeline(), []);
+  const [behind, setBehind] = useState<Behind>(EMPTY_BEHIND);
+  const [calls, setCalls] = useState<Call[]>([]);
+  const [view, setView] = useState<"chat" | "behind">("chat");
+  const callId = useRef(1);
   return (
     <LoadGate>
       {(demo) => (
@@ -703,15 +893,34 @@ export function TinyPage() {
                 <span>น้องไทนี่ช่วยนักลงทุนมือใหม่</span> <span>จดเหตุผลตอนซื้อหุ้น</span> <span>แล้วเอาเหตุผลนั้นมาเทียบกับราคาและข่าว</span>{" "}
                 <span>ในวันที่ราคาลงถึงระดับที่ตั้งไว้เอง</span>
               </p>
-              <p className="tn-intro-note">ต้นแบบสำหรับ Trinity Hackathon 2026 {SIMULATED_NOTE}</p>
+              <p className="tn-intro-note">
+                <span>ต้นแบบสำหรับ Trinity Hackathon 2026</span> <span>{SIMULATED_NOTE}</span>{" "}
+                <span>ช่องเบื้องหลังข้างแชตแสดงว่าระบบทำอะไรอยู่</span>
+              </p>
             </div>
-            <Mascot size={132} label="น้องไทนี่ มาสคอตรูปสามเหลี่ยมถือกระดาษโน้ต" />
+            <Mascot size={104} label="น้องไทนี่ มาสคอตรูปสามเหลี่ยมถือกระดาษโน้ต" />
           </section>
 
-          <div className="tn-layout">
-            <Chat demo={demo} onSaved={(note) => setNotes([note, ...notes].slice(0, 30))} />
+          <div className="tn-switch" role="group" aria-label="เลือกมุมที่จะดู">
+            <button type="button" aria-pressed={view === "chat"} onClick={() => setView("chat")}>
+              แชตกับไทนี่
+            </button>
+            <button type="button" aria-pressed={view === "behind"} onClick={() => setView("behind")}>
+              เบื้องหลัง
+            </button>
+          </div>
+
+          <div className="tn-layout" data-view={view}>
+            <Chat
+              demo={demo}
+              onSaved={(note) => setNotes([note, ...notes].slice(0, 30))}
+              onBehind={(patch) => setBehind((current) => ({ ...current, ...patch }))}
+              onCall={(call) => setCalls((current) => [{ ...call, id: callId.current++ }, ...current].slice(0, 6))}
+            />
 
             <aside className="tn-side">
+              <BehindPanel inventory={inventory.status === "ready" ? inventory.data : null} behind={behind} calls={calls} />
+
               <section className="tn-panel">
                 <h2>ที่จดไว้ในเครื่องนี้</h2>
                 {notes.length ? (
@@ -726,36 +935,10 @@ export function TinyPage() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="tn-fine">ยังไม่ได้จดหุ้นตัวไหน เริ่มจากแชตทางซ้ายได้เลย</p>
+                  <p className="tn-fine">ยังไม่ได้จดหุ้นตัวไหน</p>
                 )}
                 <a className="tn-link" href="#/notes">
                   ดูทั้งหมด
-                  <ArrowRight aria-hidden size={14} />
-                </a>
-              </section>
-
-              <section className="tn-panel">
-                <h2>อะไรทำงานจริง อะไรจำลอง</h2>
-                <dl className="tn-facts">
-                  <dt>ทำงานจริง</dt>
-                  <dd>
-                    <span>อ่านราคา</span> <span>คิดว่าหุ้นขยับเท่าไร</span> <span>แยกว่ามาจากไหน</span> <span>หาข่าวในช่วงที่ถือ</span>{" "}
-                    <span>เทียบกับเหตุผลที่จด</span>
-                  </dd>
-                  <dt>จำลอง</dt>
-                  <dd>
-                    {demo.simulated.map((item) => (
-                      <span key={item}>{item} </span>
-                    ))}
-                    <span>การที่ไทนี่ทักมาเอง</span>
-                  </dd>
-                  <dt>วันที่ใส่ไว้ให้</dt>
-                  <dd>
-                    <span>ช่วงที่หุ้นแต่ละตัว</span> <span>ลงแรงที่สุด</span> <span>ภายใน 90 วันทำการ</span> <span>ในข้อมูลราคาที่ใช้อยู่</span>
-                  </dd>
-                </dl>
-                <a className="tn-link" href="#/how">
-                  ดูขั้นตอนของระบบ
                   <ArrowRight aria-hidden size={14} />
                 </a>
               </section>
@@ -854,16 +1037,25 @@ export function TinyNotesPage() {
 }
 
 const PIPELINE = [
-  ["อ่านราคา", "โค้ดอ่านราคาปิดรายวันของหุ้นที่จด ตั้งแต่วันที่ซื้อถึงวันที่เช็ก"],
-  ["แยกว่าราคาขยับมาจากไหน", "คิดว่าหุ้นขยับเท่าไร แล้วแยกเป็นส่วนของตลาด ของหุ้นกลุ่มเดียวกัน และของบริษัทเอง สามส่วนบวกกันได้เท่ากับที่หุ้นขยับ"],
-  ["เทียบกับระดับที่ตั้งไว้", "ถ้าราคาลงเกินระดับที่ผู้ใช้ตั้งเอง ไทนี่จึงกลับมาเช็ก"],
-  ["เลือกข่าวในช่วงที่ถือ", "เอาเฉพาะข่าวที่ออกระหว่างวันที่ซื้อกับวันที่เช็ก"],
-  ["จับคู่ข่าวกับบริษัท", "ใช้คำสำคัญของบริษัทและของกลุ่มธุรกิจ แยกข่าวที่เอ่ยชื่อตรง ๆ ออกจากข่าวที่เกี่ยวกับธุรกิจ"],
-  ["เทียบกับเหตุผลที่จด", "เหตุผลแบบตัวเลขเทียบปันผล กำไร และมูลค่าทางบัญชีต่อหุ้น เหตุผลแบบธุรกิจหาข่าวเรื่องนั้นมาให้อ่าน"],
-  ["ให้ AI อ่านข่าวเทียบกับเหตุผล", "ขั้นนี้ยังไม่ทำงาน ตอนนี้ผลทั้งหมดมาจากการคำนวณของโค้ด"],
+  ["อ่านราคา", "โค้ดอ่านราคาปิดรายวันของหุ้นที่จด ตั้งแต่วันที่ซื้อถึงวันที่เช็ก", "ราคาหุ้นรายวัน"],
+  [
+    "แยกว่าราคาขยับมาจากไหน",
+    "คิดว่าหุ้นขยับเท่าไร แล้วแยกเป็นส่วนของตลาด ของหุ้นกลุ่มเดียวกัน และของบริษัทเอง สามส่วนบวกกันได้เท่ากับที่หุ้นขยับ",
+    "ราคาหุ้นรายวัน กับรายชื่อหุ้นในหมวดธุรกิจ",
+  ],
+  ["เทียบกับระดับที่ตั้งไว้", "ถ้าราคาลงเกินระดับที่ผู้ใช้ตั้งเอง ไทนี่จึงกลับมาเช็ก", "สิ่งที่ผู้ใช้จด"],
+  ["เลือกข่าวในช่วงที่ถือ", "เอาเฉพาะข่าวที่ออกระหว่างวันที่ซื้อกับวันที่เช็ก", "ข่าว"],
+  ["จับคู่ข่าวกับบริษัท", "ใช้คำสำคัญของบริษัทและของกลุ่มธุรกิจ แยกข่าวที่เอ่ยชื่อตรง ๆ ออกจากข่าวที่เกี่ยวกับธุรกิจ", "ข่าว กับคำสำคัญของแต่ละบริษัท"],
+  [
+    "เทียบกับเหตุผลที่จด",
+    "เหตุผลแบบตัวเลขเทียบปันผล กำไร และมูลค่าทางบัญชีต่อหุ้น เหตุผลแบบธุรกิจหาข่าวเรื่องนั้นมาให้อ่าน",
+    "ผลของขั้นที่ 1 ถึง 5 กับสิ่งที่ผู้ใช้จด",
+  ],
+  ["ให้ AI อ่านข่าวเทียบกับเหตุผล", "ขั้นนี้ยังไม่ทำงาน ตอนนี้ผลทั้งหมดมาจากการคำนวณของโค้ด", "ข่าว กับเหตุผลที่จด"],
 ];
 
 export function TinyHowPage() {
+  const [inventory] = useLoad(() => tinyApi.pipeline(), []);
   const [last] = useStored<LastCheck | null>("tiny.lastCheck", null);
   const [notes] = useStored<Note[]>("tiny.notes", []);
   const average = useMemo(() => (notes.length ? Math.round(notes.reduce((sum, n) => sum + n.seconds, 0) / notes.length) : null), [notes]);
@@ -874,13 +1066,35 @@ export function TinyHowPage() {
         <p>ทุกครั้งที่เช็ก ไทนี่ทำเจ็ดขั้นนี้ตามลำดับ ตัวเลขทุกตัวมาจากโค้ด ส่วน AI จะมีหน้าที่อ่านข้อความเท่านั้น</p>
       </header>
 
+      <section className="tn-panel">
+        <h2>ข้อมูลที่ระบบอ่าน</h2>
+        {inventory.status === "ready" ? <Sources inventory={inventory.data} /> : <p className="tn-fine">กำลังนับข้อมูลที่มี</p>}
+        <p className="tn-fine">หน้านี้แสดงเฉพาะจำนวนและช่วงวันที่ของข้อมูล ราคารายวันอยู่ที่เซิร์ฟเวอร์เท่านั้น</p>
+      </section>
+
+      <div className="tn-io">
+        <section className="tn-panel">
+          <h2>เข้า</h2>
+          <p className="tn-fine">หุ้น วันที่ซื้อ เหตุผล และระดับราคาที่ผู้ใช้จดในแชต กับวันที่จะเช็ก</p>
+        </section>
+        <section className="tn-panel">
+          <h2>ระบบทำ</h2>
+          <p className="tn-fine">เจ็ดขั้นข้างล่าง หกขั้นแรกเป็นโค้ด ขั้นที่เจ็ดเป็นที่ของ AI ซึ่งยังไม่ได้ต่อ</p>
+        </section>
+        <section className="tn-panel">
+          <h2>ออก</h2>
+          <p className="tn-fine">การ์ดผลเช็ก บันทึกทีละขั้น และภาพตัวอย่างที่ส่งต่อให้ผู้แนะนำการลงทุนเมื่อผู้ใช้ยอม</p>
+        </section>
+      </div>
+
       <ol className="tn-steps">
-        {PIPELINE.map(([name, text], index) => (
+        {PIPELINE.map(([name, text, reads], index) => (
           <li key={name} className="tn-panel">
             <span className="tn-trace-n">{index + 1}</span>
             <div>
               <h2>{name}</h2>
               <p className="tn-fine">{text}</p>
+              <p className="tn-fine">อ่านจาก {reads}</p>
             </div>
             <span className={`tn-pill ${index === 6 ? "tn-pill-flag" : "tn-pill-quiet"}`}>{index === 6 ? "AI ยังไม่ต่อ" : "โค้ด"}</span>
           </li>

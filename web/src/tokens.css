@@ -78,6 +78,7 @@
   /* Type: one family for display and body */
   --font-display: "Prompt", ui-sans-serif, system-ui, sans-serif;
   --font-body: "Prompt", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace; /* API paths in the behind-the-scenes view */
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;

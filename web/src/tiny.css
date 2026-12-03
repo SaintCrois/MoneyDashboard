@@ -118,7 +118,7 @@
 @container app (min-width: 40rem) {
   .tn-intro {
     grid-template-columns: minmax(0, 1fr) auto;
-    padding: var(--space-xl);
+    padding: var(--space-lg) var(--space-xl);
   }
   .tn-intro .mascot {
     display: block;
@@ -877,5 +877,184 @@
 @media (prefers-reduced-motion: reduce) {
   .tn-msg {
     animation-duration: 150ms;
+  }
+}
+
+/* ---------- Behind the scenes ---------- */
+
+.tn-switch {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-pill);
+  background: var(--color-track);
+  justify-self: start;
+}
+.tn-switch button {
+  min-height: var(--control-h);
+  padding: 0 var(--space-md);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-neutral);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+}
+.tn-switch button[aria-pressed="true"] {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+.tn-switch button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Narrow: one view at a time. Wide: chat and the behind-the-scenes column side by side. */
+.tn-layout[data-view="chat"] .tn-side,
+.tn-layout[data-view="behind"] .tn-chat {
+  display: none;
+}
+
+@container app (min-width: 60rem) {
+  .tn-switch {
+    display: none;
+  }
+  .tn-layout[data-view] .tn-side {
+    display: grid;
+    position: sticky;
+    top: var(--space-xs);
+    max-height: calc(100dvh - var(--space-xl));
+    overflow-y: auto;
+    padding-bottom: var(--space-xs);
+  }
+  .tn-layout[data-view] .tn-chat {
+    display: grid;
+  }
+  .tn-layout {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+}
+
+.tn-behind h3 {
+  margin-top: var(--space-xs);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-neutral);
+}
+
+.tn-sources,
+.tn-flow,
+.tn-calls {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.tn-sources li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3xs) var(--space-xs);
+  align-items: baseline;
+  padding-top: var(--space-xs);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-sm);
+}
+.tn-sources li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.tn-sources span:not(.tn-pill) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.tn-sources strong {
+  font-weight: 600;
+}
+.tn-sources span:not(.tn-pill) {
+  color: var(--color-muted);
+  line-height: var(--leading-ui);
+}
+
+.tn-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 6rem) minmax(0, 1fr);
+  gap: var(--space-2xs) var(--space-sm);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.tn-draft dt {
+  color: var(--color-muted);
+}
+.tn-draft dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tn-flow li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-tile);
+  background: var(--color-thread);
+  transition: background-color var(--dur-short) var(--ease-out);
+}
+.tn-flow li.is-wait {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule);
+}
+.tn-flow li.is-wait .tn-trace-n {
+  background: var(--color-track);
+  color: var(--color-neutral);
+}
+.tn-flow li.is-ai {
+  background: var(--color-flag-soft);
+}
+.tn-flow-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.tn-flow-out {
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.tn-flow li.is-wait .tn-flow-out {
+  color: var(--color-muted);
+}
+
+.tn-calls li {
+  display: grid;
+  gap: var(--space-3xs);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+.tn-calls code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.tn-io {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+}
+@container app (min-width: 40rem) {
+  .tn-io {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
