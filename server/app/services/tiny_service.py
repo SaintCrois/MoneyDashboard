@@ -182,7 +182,7 @@ def _check_metric(reason_id: str, first, last) -> dict:
     change = after / before - 1
     return {**result, "change": change, "status": "changed" if change <= -CHANGE_THRESHOLD else "same",
             "note": (f"ถือว่าเปลี่ยนเมื่อ{spec['label']}ลดลงเกิน {int(CHANGE_THRESHOLD * 100)}% "
-                     f"ไม่ได้ดูจาก{spec['ratio_label']} เพราะ{spec['ratio_label']}ขยับตามราคาหุ้นด้วย")}
+                     f"ไทนี่ไม่ได้ดูจาก {spec['ratio_label']} เพราะ {spec['ratio_label']} ขยับตามราคาหุ้นด้วย")}
 
 def _check_business(reason_id: str, company: dict, articles: list) -> dict:
     group = reason_id.split(":", 1)[1]

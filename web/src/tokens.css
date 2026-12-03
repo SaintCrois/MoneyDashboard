@@ -1,0 +1,153 @@
+/* Hallmark · genre: playful (soft end) · macrostructure: app hub of cards on a tinted canvas · nav: icon rail (wide) and bottom dock (narrow) · footer: none
+ * theme: studied-DNA (source: the owner's own HW Lab Web design.md, itself studied from a ServiceNow screenshot he supplied)
+ * paper oklch(97.4% 0.008 20) · accent oklch(50% 0.17 18) Tiny crimson · ink oklch(27% 0.045 290) Tiny navy
+ * display and body: Prompt (Latin and Thai drawn together) · studied: yes · DNA-source: user-owned system
+ * pre-emit critique: P4 H4 E4 S4 R4 V3
+ */
+:root {
+  /* Tiny's two colours, measured from the mascot drawing (#b8323f, #2f2b45) */
+  --color-tiny-crimson: oklch(50% 0.17 18);
+  --color-tiny-navy: oklch(27% 0.045 290);
+
+  /* Canvas: near-white paper with one pale bloom of each Tiny colour */
+  --color-paper: oklch(97.4% 0.008 20);
+  --color-bloom-crimson: oklch(90% 0.055 18);
+  --color-bloom-navy: oklch(89% 0.045 285);
+
+  /* Surfaces */
+  --color-card: oklch(99.4% 0.003 20 / 0.8);
+  --color-surface: oklch(99.4% 0.003 20);
+  --color-track: oklch(93.5% 0.014 290);
+  --color-hover: oklch(96% 0.012 290);
+  --color-pressed: oklch(93% 0.018 290);
+
+  /* Lines */
+  --color-rule: oklch(90% 0.012 290);
+  --color-card-edge: oklch(99.4% 0.003 20);
+  --color-rule-2: oklch(60% 0.03 290);
+
+  /* Text */
+  --color-ink: var(--color-tiny-navy);
+  --color-neutral: oklch(42% 0.03 290);
+  --color-muted: oklch(48% 0.025 290);
+  --color-faint: oklch(62% 0.02 290);
+
+  /* Action = Tiny crimson */
+  --color-accent: var(--color-tiny-crimson);
+  --color-accent-strong: oklch(43% 0.16 18);
+  --color-accent-soft: oklch(94.5% 0.028 18);
+  --color-accent-soft-ink: oklch(40% 0.15 18);
+  --color-accent-ink: oklch(98.5% 0.005 20);
+
+  /* Chat */
+  --color-me: var(--color-tiny-navy);
+  --color-me-ink: oklch(98% 0.005 290);
+  --color-thread: oklch(95.5% 0.014 290);
+
+  /* Evidence states: what the data shows, never what to do */
+  --color-ok-soft: oklch(94.5% 0.035 155);
+  --color-ok-ink: oklch(36% 0.09 155);
+  --color-flag-soft: oklch(94% 0.05 85);
+  --color-flag-ink: oklch(38% 0.085 70);
+  --color-quiet-soft: oklch(94% 0.012 290);
+  --color-quiet-ink: oklch(40% 0.03 290);
+  --color-note-paper: oklch(96.5% 0.06 98);
+  --color-note-rule: oklch(84% 0.11 98);
+
+  /* The three parts of a move */
+  --color-part-market: oklch(64% 0.025 290);
+  --color-part-group: oklch(48% 0.09 285);
+  --color-part-company: var(--color-tiny-crimson);
+
+  /* Night band on the first screen only */
+  --color-night: oklch(24% 0.05 290);
+  --color-night-bloom-crimson: oklch(42% 0.15 18 / 0.75);
+  --color-night-bloom-navy: oklch(45% 0.12 285 / 0.6);
+  --color-on-night: oklch(98% 0.005 290);
+  --color-on-night-2: oklch(87% 0.02 290);
+  --color-glass: oklch(100% 0 0 / 0.08);
+  --color-glass-rim: oklch(100% 0 0 / 0.18);
+  --color-spark: oklch(80% 0.11 20);
+
+  --color-focus: oklch(52% 0.2 18);
+  --color-shadow: oklch(27% 0.045 290 / 0.07);
+  --color-shadow-2: oklch(27% 0.045 290 / 0.04);
+
+  --shadow-soft: 0 1px 2px var(--color-shadow-2), 0 10px 28px var(--color-shadow);
+
+  /* Type: one family for display and body */
+  --font-display: "Prompt", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Prompt", ui-sans-serif, system-ui, sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.625rem;
+  --text-display: clamp(1.625rem, 1.1rem + 2.2vw, 2.5rem);
+  --leading-ui: 1.5;
+  --leading-body: 1.65;
+  --leading-head: 1.3;
+
+  /* Space, 4pt scale */
+  --space-3xs: 0.125rem;
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-sm: 0.75rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2.5rem;
+  --space-2xl: 4rem;
+
+  /* Shape */
+  --radius-sm: 8px;
+  --radius-tile: 14px;
+  --radius-bubble: 18px;
+  --rule-hair: 1px;
+  --control-h: 2.5rem;
+
+  --dur-long: 420ms;
+
+  /* ---- WhyMove's existing token names now point at Tiny's values, so the older
+   * pages (holdings, news, alerts, settings) match without their rules changing. ---- */
+  --body: var(--color-paper);
+  --surface: var(--color-surface);
+  --muted: var(--color-track);
+  --hover: var(--color-hover);
+  --gray: var(--color-pressed);
+  --border: var(--color-rule);
+  --border-strong: oklch(84% 0.016 290);
+  --ink: var(--color-ink);
+  --ink-2: var(--color-neutral);
+  --heading: var(--color-ink);
+  --secondary: var(--color-muted);
+  --faint: var(--color-faint);
+  --icon-neutral: var(--color-neutral);
+  --primary: var(--color-ink);
+  --primary-hover: oklch(34% 0.05 290);
+  --on-primary: var(--color-me-ink);
+  --accent: var(--color-accent);
+  --accent-ink: var(--color-accent-strong);
+  --accent-tint: var(--color-accent-soft);
+  --font: var(--font-body);
+}
+
+/* The canvas: two pale blooms on paper, behind every page. */
+.stage,
+.app {
+  background-color: var(--color-paper);
+}
+
+.app {
+  background-image:
+    radial-gradient(60rem 40rem at 0% 0%, var(--color-bloom-navy), transparent 70%),
+    radial-gradient(52rem 38rem at 100% 100%, var(--color-bloom-crimson), transparent 70%);
+}
+
+/* Five items in the bottom dock now that Tiny's pages lead. */
+.tabbar {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.tabbar a {
+  white-space: nowrap;
+}

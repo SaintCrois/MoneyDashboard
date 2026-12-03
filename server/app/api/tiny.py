@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.insights import _companies, _pool
 from app.database import get_db
+from app.services.price_split_service import data_mode, worst_window
 from app.services.tiny_service import PriceDataUnavailable, check_thesis, reason_options
 
 router = APIRouter()
@@ -32,6 +33,36 @@ def _company(db: Session, ticker: str) -> dict:
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Company {ticker} not found")
     return company
+
+
+# Stocks offered in the demo, in the order shown. Chosen with the organisers' advice to
+# show a few real stocks over a period when the price really fell.
+DEMO_TICKERS = ["AOT", "CPALL", "PTTEP", "IVL", "GULF"]
+DEMO_WINDOW_DAYS = 90
+
+
+@router.get("/tiny/demo")
+def demo(db: Session = Depends(get_db)):
+    """Which data is in use, and for each demo stock its steepest fall in that data."""
+    try:
+        mode = data_mode()
+    except PriceDataUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    names = {c["ticker"].upper(): c["name"] for c in _companies(db)}
+    stocks = []
+    for ticker in DEMO_TICKERS:
+        window = worst_window(ticker, DEMO_WINDOW_DAYS)
+        if ticker not in names or window is None:
+            continue
+        start, end, change = window
+        stocks.append({"ticker": ticker, "name": names[ticker],
+                       "window": {"start": start.isoformat(), "end": end.isoformat(), "change_pct": change * 100}})
+    return {
+        "data_mode": mode,
+        "stocks": stocks,
+        "how_picked": f"ช่วงที่หุ้นแต่ละตัวลงแรงที่สุดภายใน {DEMO_WINDOW_DAYS} วันทำการ ในข้อมูลราคาที่ใช้อยู่",
+        "simulated": ["LINE", "บัญชี Trinity", "ผู้แนะนำการลงทุน"],
+    }
 
 
 @router.get("/tiny/reasons/{ticker}")

@@ -123,7 +123,7 @@ export function StockPage({ ticker, level, onLevel }: Props) {
 
   return (
     <>
-      <a className="back" href="#/">
+      <a className="back" href="#/holdings">
         <ArrowLeft aria-hidden size={16} />
         หุ้นที่ฉันถือ
       </a>

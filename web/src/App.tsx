@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Bell, Briefcase, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
+import { Bell, Briefcase, ListChecks, MessageCircle, Monitor, Newspaper, NotebookPen, Settings, Smartphone } from "lucide-react";
 import { type Level } from "./api";
 import { useRoute, useStored } from "./hooks";
 import { HoldingsPage } from "./pages/Holdings";
@@ -7,15 +7,23 @@ import { StockPage } from "./pages/Stock";
 import { NewsPage } from "./pages/News";
 import { AlertsPage } from "./pages/Alerts";
 import { SettingsPage } from "./pages/Settings";
+import { TinyHowPage, TinyNotesPage, TinyPage } from "./pages/Tiny";
+import { Mascot } from "./Mascot";
 
 const DEFAULT_HOLDINGS = ["PTT", "KBANK", "IVL", "CPALL"];
 
+// Tiny's pages lead. WhyMove's pages follow: they are the news engine behind Tiny.
+// The bottom dock on narrow screens shows the first five; the rest are linked from the "ระบบ" page.
 const NAV = [
-  { key: "", label: "หุ้นที่ถือ", icon: Briefcase },
+  { key: "", label: "ไทนี่", icon: MessageCircle },
+  { key: "notes", label: "ที่จดไว้", icon: NotebookPen },
+  { key: "how", label: "ระบบ", icon: ListChecks },
+  { key: "holdings", label: "หุ้นที่ถือ", icon: Briefcase },
   { key: "news", label: "ข่าววันนี้", icon: Newspaper },
   { key: "alerts", label: "แจ้งเตือน", icon: Bell },
   { key: "settings", label: "ตั้งค่า", icon: Settings },
 ];
+const DOCK = NAV.slice(0, 5);
 
 /** Desktop or phone-width preview of the app, for the demo. */
 function DeviceSwitch({ device, onChange }: { device: string; onChange: (d: string) => void }) {
@@ -34,7 +42,11 @@ function DeviceSwitch({ device, onChange }: { device: string; onChange: (d: stri
 }
 
 function BrandMark() {
-  return <img className="brand-mark" src="/whymove-mark.svg" alt="" />;
+  return (
+    <span className="brand-mark">
+      <Mascot size={32} />
+    </span>
+  );
 }
 
 export function App() {
@@ -45,7 +57,7 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
 
   const section = route[0] ?? "";
-  const navKey = section === "stock" ? "" : section;
+  const navKey = section === "stock" ? "holdings" : section;
 
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
@@ -60,8 +72,14 @@ export function App() {
     page = <AlertsPage holdings={holdings} />;
   } else if (section === "settings") {
     page = <SettingsPage level={level} onLevel={setLevel} />;
-  } else {
+  } else if (section === "holdings") {
     page = <HoldingsPage level={level} holdings={holdings} onHoldings={setHoldings} />;
+  } else if (section === "notes") {
+    page = <TinyNotesPage />;
+  } else if (section === "how") {
+    page = <TinyHowPage />;
+  } else {
+    page = <TinyPage />;
   }
 
   return (
@@ -71,7 +89,7 @@ export function App() {
           <nav className="rail" aria-label="เมนูหลัก">
             <a className="rail-logo" href="#/">
               <BrandMark />
-              <span className="rail-name">WhyMove</span>
+              <span className="rail-name">ไทนี่</span>
             </a>
             {NAV.map(({ key, label, icon: Icon }) => (
               <a key={key} className="rail-item" href={`#/${key}`} aria-current={navKey === key ? "page" : undefined}>
@@ -87,7 +105,7 @@ export function App() {
           <header className="topbar">
             <a className="brand" href="#/">
               <BrandMark />
-              WhyMove
+              น้องไทนี่
             </a>
             <DeviceSwitch device={device} onChange={setDevice} />
           </header>
@@ -95,12 +113,12 @@ export function App() {
           <main className="main" ref={mainRef}>
             <div className="page">{page}</div>
             <p className="disclaimer">
-              WhyMove ช่วยให้เห็นว่าข่าวเกี่ยวกับหุ้นยังไง ไม่ได้แนะนำให้ซื้อหรือขาย ตอนนี้ระบบจับคู่ข่าวจากคำที่อยู่ในข่าว ยังไม่ได้ใช้ AI
+              ไทนี่ช่วยให้ทบทวนเหตุผลของตัวเอง และ WhyMove ช่วยให้เห็นว่าข่าวเกี่ยวกับหุ้นยังไง ทั้งสองอย่างไม่ได้แนะนำให้ซื้อ ขาย หรือถือ ตอนนี้ระบบจับคู่ข่าวจากคำที่อยู่ในข่าว ยังไม่ได้ใช้ AI
             </p>
           </main>
 
           <nav className="tabbar" aria-label="เมนูหลัก">
-            {NAV.map(({ key, label, icon: Icon }) => (
+            {DOCK.map(({ key, label, icon: Icon }) => (
               <a key={key} href={`#/${key}`} aria-current={navKey === key ? "page" : undefined}>
                 <Icon aria-hidden size={20} strokeWidth={1.75} />
                 {label}

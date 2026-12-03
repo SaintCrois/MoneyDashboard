@@ -211,6 +211,28 @@ def market_proxy_return(start: date, end: date, path: Optional[str] = None) -> t
     return weighted / total_weight, used
 
 
+@lru_cache(maxsize=64)
+def _worst_window(resolved: str, modified: float, symbol: str, max_days: int):
+    rows = _read_file(resolved, modified).get(symbol, [])
+    worst = None
+    for i, first in enumerate(rows):
+        for last in rows[i + 1:i + 1 + max_days]:
+            change = last.adj_close / first.adj_close - 1
+            if worst is None or change < worst[2]:
+                worst = (first.day, last.day, change)
+    return worst
+
+
+def worst_window(symbol: str, max_days: int = 90, path: Optional[str] = None) -> Optional[tuple]:
+    """The steepest fall of a stock within ``max_days`` trading days: (start, end, return), or None.
+
+    The demo offers this window as a ready-made example. It is found from whichever
+    price file is in use, so it is right for the made-up prices as well as the real ones.
+    """
+    resolved = _resolve_path(path)
+    return _worst_window(resolved, os.path.getmtime(resolved), symbol.strip().upper(), max_days)
+
+
 @lru_cache(maxsize=1)
 def _sectors() -> dict:
     if not os.path.isfile(SECTOR_FILE):

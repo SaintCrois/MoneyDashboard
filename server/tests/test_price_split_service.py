@@ -132,3 +132,18 @@ def test_stock_without_a_sector_list_still_splits_in_two(sector_setup):
     assert split.sector_code == "BIG"
     split = split_move("L2", date(2026, 6, 1), date(2026, 6, 30), sector_setup)   # only one peer
     assert split.sector_code is None
+
+
+def test_worst_window_finds_the_steepest_fall_inside_the_day_limit(tmp_path):
+    from app.services.price_split_service import worst_window
+
+    prices = [100, 110, 90, 95, 60, 80]                       # steepest fall: 110 -> 60
+    rows = [f"2026-06-0{i + 1},ZED,1,{price},100,,," for i, price in enumerate(prices)]
+    path = tmp_path / "w.csv"
+    path.write_text(SECTOR_HEADER + "\n".join(rows) + "\n", encoding="utf-8")
+    start, end, change = worst_window("ZED", 90, str(path))
+    assert (start, end) == (date(2026, 6, 2), date(2026, 6, 5))
+    assert change == pytest.approx(60 / 110 - 1)
+    start, end, change = worst_window("ZED", 1, str(path))    # only next-day moves allowed
+    assert (start, end) == (date(2026, 6, 4), date(2026, 6, 5))
+    assert worst_window("NOPE", 90, str(path)) is None
