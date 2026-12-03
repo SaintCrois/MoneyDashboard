@@ -43,7 +43,13 @@ export function CompanyTile({ company, large = false }: { company: Company; larg
   if (LOGOS.has(company.ticker) && !failed) {
     return (
       <span className={`ind-tile is-logo${size}`} title={title}>
-        <img src={`/logos/${company.ticker}.svg`} alt="" onError={() => setFailed(true)} />
+        <img
+          src={`/logos/${company.ticker}.svg`}
+          alt=""
+          width={large ? 42 : 34}
+          height={large ? 42 : 34}
+          onError={() => setFailed(true)}
+        />
       </span>
     );
   }
