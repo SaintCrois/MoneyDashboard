@@ -1,24 +1,35 @@
-import { useEffect, useRef } from "react";
-import { Bell, Briefcase, LayoutDashboard, ListChecks, MessageCircle, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
+import { Bell, LayoutDashboard, ListChecks, MessageCircle, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
 import { type Level } from "./api";
 import { useRoute, useStored } from "./hooks";
-import { HoldingsPage } from "./pages/Holdings";
 import { StockPage } from "./pages/Stock";
 import { NewsPage } from "./pages/News";
 import { AlertsPage } from "./pages/Alerts";
 import { SettingsPage } from "./pages/Settings";
 import { TinyHowPage, TinyNotesPage, TinyPage } from "./pages/Tiny";
 import { Mascot } from "./Mascot";
+import { isNote } from "./tinyApi";
 
-const DEFAULT_HOLDINGS = ["PTT", "KBANK", "IVL", "CPALL"];
+/**
+ * "My stocks" is one list: the stocks recorded with Tiny, kept in this browser. The news and
+ * alert pages read it here. (An earlier separate list of held stocks was folded into the dashboard.)
+ */
+function recordedTickers(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
+    return Array.isArray(stored) ? [...new Set(stored.filter(isNote).map((note) => note.ticker))] : [];
+  } catch {
+    return [];
+  }
+}
 
 // Tiny's pages lead. WhyMove's pages follow: they are the news engine behind Tiny.
 // The bottom dock on narrow screens shows the first five; the rest are linked from the "ระบบ" page.
+// The dashboard ("ภาพรวม") is where the recorded stocks, their charts and their news live.
 const NAV = [
   { key: "", label: "ไทนี่", icon: MessageCircle },
   { key: "notes", label: "ภาพรวม", icon: LayoutDashboard },
   { key: "how", label: "ระบบ", icon: ListChecks },
-  { key: "holdings", label: "หุ้นที่ถือ", icon: Briefcase },
   { key: "news", label: "ข่าววันนี้", icon: Newspaper },
   { key: "alerts", label: "แจ้งเตือน", icon: Bell },
   { key: "settings", label: "ตั้งค่า", icon: Settings },
@@ -52,12 +63,14 @@ function BrandMark() {
 export function App() {
   const route = useRoute();
   const [level, setLevel] = useStored<Level>("whymove.level", "medium");
-  const [holdings, setHoldings] = useStored<string[]>("whymove.holdings", DEFAULT_HOLDINGS);
   const [device, setDevice] = useStored<string>("whymove.device", "desktop");
   const mainRef = useRef<HTMLElement>(null);
 
   const section = route[0] ?? "";
-  const navKey = section === "stock" ? "holdings" : section;
+  // Old links to the holdings page land on the dashboard that replaced it.
+  const navKey = section === "stock" || section === "holdings" ? "notes" : section;
+  // Read again on every page change, so a stock recorded in the chat shows up on the other pages.
+  const holdings = useMemo(recordedTickers, [route.join("/")]);
 
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
@@ -72,9 +85,7 @@ export function App() {
     page = <AlertsPage holdings={holdings} />;
   } else if (section === "settings") {
     page = <SettingsPage level={level} onLevel={setLevel} />;
-  } else if (section === "holdings") {
-    page = <HoldingsPage level={level} holdings={holdings} onHoldings={setHoldings} />;
-  } else if (section === "notes") {
+  } else if (section === "notes" || section === "holdings") {
     page = <TinyNotesPage />;
   } else if (section === "how") {
     page = <TinyHowPage />;

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Plus, RotateCcw } from "lucide-react";
 import { Mascot } from "../Mascot";
 import { useStored } from "../hooks";
-import { checkProblem, movedPct, thaiDate, tinyApi, type CheckResult, type Demo, type DemoStock, type Note, type NotedReason, type ReasonOption } from "../tinyApi";
+import { checkProblem, movedPct, thaiDate, tinyApi, type CheckResult, type Demo, type DemoStock, type Note, type NoteAlerts, type NotedReason, type ReasonOption } from "../tinyApi";
 import { CheckCard, DataPill, HandoffPreview } from "./CheckCard";
-import { AUTO_BEAT_MS, type Behind, type Call, type LastCheck, type Msg, OUTLETS_KEY, type Step, THRESHOLDS, type Without } from "./model";
+import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
 
 /** The chat with Tiny: a fixed script that records a purchase and then runs the check. */
 
@@ -52,6 +52,12 @@ export function Chat({
   const [bought, setBought] = useState("");
   const [picked, setPicked] = useState<NotedReason[]>([]);
   const [typed, setTyped] = useState("");
+  // The levels are typed, so they are kept as text; the numbers below are null while a field is not usable.
+  const [dropText, setDropText] = useState("");
+  const [riseText, setRiseText] = useState(String(DEFAULT_RISE_PCT));
+  const [monthsText, setMonthsText] = useState(String(DEFAULT_MONTHS));
+  const [extras, setExtras] = useState<ExtraSignal[]>([]);
+  const [ownSignal, setOwnSignal] = useState("");
   const [note, setNote] = useState<Note | null>(null);
   const [asOf, setAsOf] = useState("");
   const [, setLast] = useStored<LastCheck | null>("tiny.lastCheck", null);
@@ -164,14 +170,28 @@ export function Chat({
     push(
       { from: "me", kind: "text", text: picked.map((r) => r.text).join(" กับ ") },
       { from: "tiny", kind: "text", text: "จดแล้ว วันที่ราคาลง ไทนี่จะเอาแต่ละข้อมาเทียบกับข้อมูลแบบนี้", sub: watch },
-      { from: "tiny", kind: "text", text: "ให้ไทนี่กลับมาเช็กเมื่อราคาลงเกินเท่าไร นับจากวันที่ซื้อ" },
+      {
+        from: "tiny",
+        kind: "text",
+        text: "ให้ไทนี่กลับมาเช็กเมื่อไร เลือกได้หลายอย่าง",
+        sub: "ราคาลงเป็นแค่สัญญาณหนึ่ง เหตุผลอาจเปลี่ยนโดยที่ราคายังไม่ลงก็ได้",
+      },
     );
     setStep("rule");
   }
 
-  function chooseRule(threshold: number) {
+  /** Save the purchase with the signals to come back on: the fall the user picked, plus any extras. */
+  function saveRule(threshold: number, extras: ExtraSignal[], own: string, risePct = DEFAULT_RISE_PCT, months = DEFAULT_MONTHS) {
     if (!stock) return;
     const seconds = Math.max(1, Math.round((Date.now() - startedAt.current) / 1000));
+    const typedSignal = own.trim().replace(/\s+/g, " ").slice(0, 200);
+    const alerts: NoteAlerts = {
+      evidence: extras.includes("evidence"),
+      news: extras.includes("news"),
+      rise_pct: extras.includes("rise") ? risePct : null,
+      every_months: extras.includes("time") ? months : null,
+      typed: typedSignal || null,
+    };
     const saved: Note = {
       id: `${stock.ticker}-${Date.now()}`,
       ticker: stock.ticker,
@@ -179,19 +199,28 @@ export function Chat({
       bought_on: bought,
       reasons: picked,
       threshold,
+      alerts,
       created_at: new Date().toISOString(),
       seconds,
     };
+    const said: Record<ExtraSignal, string> = {
+      evidence: "ตัวเลขของเหตุผลเปลี่ยน",
+      news: "มีข่าวที่เกี่ยวกับเหตุผล",
+      rise: `ราคาขึ้นเกิน ${risePct}%`,
+      time: `ครบทุก ${months} เดือน`,
+    };
+    const chosen = [`ราคาลงเกิน ${threshold}%`, ...EXTRA_SIGNALS.filter((signal) => extras.includes(signal.key)).map((signal) => said[signal.key])];
+    if (typedSignal) chosen.push(typedSignal);
     setNote(saved);
     setAsOf(stock.window.end > bought ? stock.window.end : "");
     onSaved(saved);
     push(
-      { from: "me", kind: "text", text: `ลงเกิน ${threshold}%` },
+      { from: "me", kind: "text", text: chosen.join(" / ") },
       {
         from: "tiny",
         kind: "text",
-        text: `จดให้แล้ว ไทนี่จะไม่ทักจนกว่า ${stock.ticker} จะลงเกิน ${threshold}%`,
-        sub: `ใช้เวลาจด ${seconds} วินาที`,
+        text: `จดให้แล้ว ไทนี่จะกลับมาหาคุณเมื่ออย่างใดอย่างหนึ่งใน ${chosen.length} ข้อนี้เกิดขึ้นกับ ${stock.ticker}`,
+        sub: `${typedSignal ? "ข้อที่คุณพิมพ์เอง ไทนี่เก็บไว้ให้เห็นทุกครั้งที่เช็ก แต่ยังเฝ้าดูให้ไม่ได้ " : ""}ใช้เวลาจด ${seconds} วินาที`,
       },
       {
         from: "tiny",
@@ -279,6 +308,11 @@ export function Chat({
     setNote(null);
     setPicked([]);
     setTyped("");
+    setDropText("");
+    setRiseText(String(DEFAULT_RISE_PCT));
+    setMonthsText(String(DEFAULT_MONTHS));
+    setExtras([]);
+    setOwnSignal("");
     push({ from: "tiny", kind: "text", text: "ซื้อหุ้นตัวไหนมาอีก" });
     setStep("stock");
   }
@@ -295,7 +329,7 @@ export function Chat({
         if (!options.length) onAutoDone();
         else if (!picked.length) setPicked(options.slice(0, 2).map((o) => ({ id: o.id, text: o.text, typed: false })));
         else confirmReasons();
-      } else if (step === "rule") chooseRule(15);
+      } else if (step === "rule") saveRule(15, ["evidence", "news"], "");
       else if (step === "saved") runCheck();
       else if (step === "checked") onAutoDone();
     }, AUTO_BEAT_MS);
@@ -387,13 +421,118 @@ export function Chat({
       </div>
     );
   } else if (step === "rule") {
+    const drop = typedLevel(dropText, LEVEL_LIMITS.drop);
+    const rise = typedLevel(riseText, LEVEL_LIMITS.rise);
+    const months = typedLevel(monthsText, LEVEL_LIMITS.months, true);
+    const wantsRise = extras.includes("rise");
+    const wantsTime = extras.includes("time");
+    // Says which field stops the save, in the order the fields appear.
+    const problem =
+      drop === null
+        ? dropText.trim()
+          ? `ระดับราคาลงต้องเป็นตัวเลข ${LEVEL_LIMITS.drop.min} ถึง ${LEVEL_LIMITS.drop.max}`
+          : "พิมพ์ระดับราคาลง หรือกดเลือกจากปุ่มด้านบน"
+        : wantsRise && rise === null
+          ? `ระดับราคาขึ้นต้องเป็นตัวเลข ${LEVEL_LIMITS.rise.min} ถึง ${LEVEL_LIMITS.rise.max}`
+          : wantsTime && months === null
+            ? `จำนวนเดือนต้องเป็นเลขเต็ม ${LEVEL_LIMITS.months.min} ถึง ${LEVEL_LIMITS.months.max}`
+            : "";
+    const toggle = (key: ExtraSignal) => setExtras((now) => (now.includes(key) ? now.filter((k) => k !== key) : [...now, key]));
     controls = (
-      <div className="tn-chips" role="group" aria-label="ระดับที่ให้ไทนี่กลับมาเช็ก">
-        {THRESHOLDS.map((value) => (
-          <button key={value} type="button" className="tn-chip" onClick={() => chooseRule(value)}>
-            ลงเกิน {value}%
+      <div className="tn-stack">
+        <div className="tn-row tn-row-mid">
+          <label className="tn-say">
+            ราคาลงเกิน
+            <input
+              type="text"
+              inputMode="decimal"
+              value={dropText}
+              maxLength={5}
+              placeholder="พิมพ์เอง"
+              aria-label="ราคาลงเกินกี่เปอร์เซ็นต์ นับจากวันที่ซื้อ"
+              aria-invalid={dropText.trim() !== "" && drop === null}
+              onChange={(e) => setDropText(e.target.value)}
+            />
+            % นับจากวันที่ซื้อ
+          </label>
+          <div className="tn-chips" role="group" aria-label="ระดับที่ตั้งกันบ่อย กดแล้วใส่ตัวเลขให้">
+            {THRESHOLDS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="tn-chip tn-chip-short"
+                aria-label={`ราคาลงเกิน ${value}%`}
+                aria-pressed={drop === value}
+                onClick={() => setDropText(String(value))}
+              >
+                {value}%
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="tn-chips tn-chips-mid" role="group" aria-label="สัญญาณอื่นที่อยากให้ไทนี่กลับมา เลือกหรือไม่เลือกก็ได้">
+          {EXTRA_SIGNALS.map((signal) => {
+            const on = extras.includes(signal.key);
+            // The two signals with a level show it as a field once chosen, so the number can be typed.
+            const level =
+              signal.key === "rise"
+                ? { text: riseText, set: setRiseText, bad: rise === null, before: "ราคาขึ้นเกิน", unit: "%", ask: "ราคาขึ้นเกินกี่เปอร์เซ็นต์", mode: "decimal" as const, max: 5 }
+                : signal.key === "time"
+                  ? { text: monthsText, set: setMonthsText, bad: months === null, before: "ครบทุก", unit: "เดือน", ask: "ให้กลับมาทุกกี่เดือน", mode: "numeric" as const, max: 2 }
+                  : null;
+            if (!level)
+              return (
+                <button key={signal.key} type="button" className="tn-chip" aria-pressed={on} title={signal.hint} onClick={() => toggle(signal.key)}>
+                  {signal.label}
+                </button>
+              );
+            return (
+              <span key={signal.key} className="tn-chip-level" data-on={on || undefined}>
+                <button type="button" className="tn-chip" aria-pressed={on} title={signal.hint} onClick={() => toggle(signal.key)}>
+                  {on ? level.before : `${level.before} ${level.text.trim() || "…"}${level.unit === "%" ? "%" : ` ${level.unit}`}`}
+                </button>
+                {on ? (
+                  <label className="tn-say">
+                    <input
+                      type="text"
+                      inputMode={level.mode}
+                      value={level.text}
+                      maxLength={level.max}
+                      aria-label={level.ask}
+                      aria-invalid={level.bad}
+                      onChange={(e) => level.set(e.target.value)}
+                    />
+                    {level.unit}
+                  </label>
+                ) : null}
+              </span>
+            );
+          })}
+        </div>
+        <div className="tn-row">
+          <label className="tn-field tn-field-grow">
+            <span>อย่างอื่นที่อยากให้เตือน (ไม่ใส่ก็ได้)</span>
+            <input
+              type="text"
+              value={ownSignal}
+              maxLength={200}
+              placeholder="เช่น ผู้บริหารเปลี่ยน หรือคู่แข่งรายใหญ่เข้าตลาด"
+              onChange={(e) => setOwnSignal(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="tn-btn tn-btn-primary"
+            disabled={problem !== ""}
+            onClick={() => drop !== null && !problem && saveRule(drop, extras, ownSignal, rise ?? DEFAULT_RISE_PCT, months ?? DEFAULT_MONTHS)}
+          >
+            ตั้งตามนี้
+            <ArrowRight aria-hidden size={16} />
           </button>
-        ))}
+        </div>
+        <p className="tn-hint" role={problem ? "status" : undefined}>
+          {problem || "ตัวเลขทุกช่องพิมพ์เองได้ ข้อที่พิมพ์เป็นข้อความ ไทนี่เก็บไว้ให้เห็นทุกครั้งที่เช็ก แต่ยังเฝ้าดูให้ไม่ได้"}
+        </p>
       </div>
     );
   } else if ((step === "saved" || step === "checked" || step === "checking") && note && stock) {

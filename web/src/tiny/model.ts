@@ -2,7 +2,29 @@ import { type CheckResult, type Note, type NotedReason, type TraceStep } from ".
 
 /** Shared constants and shapes for Tiny's chat and its behind-the-scenes view. */
 
+/** Quick picks for the fall that brings Tiny back. Any level in LEVEL_LIMITS can be typed instead. */
 export const THRESHOLDS = [10, 15, 20];
+/** What the backend accepts for each number the user may type. */
+export const LEVEL_LIMITS = { drop: { min: 1, max: 90 }, rise: { min: 1, max: 500 }, months: { min: 1, max: 24 } } as const;
+export const DEFAULT_RISE_PCT = 20;
+export const DEFAULT_MONTHS = 3;
+
+/** The number typed in a level field, or null when it is empty, not a number or outside the limits. */
+export function typedLevel(text: string, limits: { min: number; max: number }, whole = false): number | null {
+  const cleaned = text.trim().replace("%", "");
+  if (!/^\d+(\.\d)?$/.test(cleaned)) return null;
+  const value = Number(cleaned);
+  if (whole && !Number.isInteger(value)) return null;
+  return value >= limits.min && value <= limits.max ? value : null;
+}
+/** The other signals a user can add when recording a purchase. Each is checked by code. */
+export const EXTRA_SIGNALS = [
+  { key: "evidence", label: "ตัวเลขของเหตุผลเปลี่ยน", hint: "เช่น ปันผลต่อหุ้นหรือกำไรต่อหุ้นลดลง แม้ราคายังไม่ลง" },
+  { key: "news", label: "มีข่าวที่เกี่ยวกับเหตุผล", hint: "ข่าวใหม่ในเรื่องที่คุณจดไว้เป็นเหตุผล" },
+  { key: "rise", label: "ราคาขึ้นเกินระดับที่ตั้ง", hint: "ตอนกำไรก็ควรถามว่าเหตุผลเดิมยังอยู่ไหม" },
+  { key: "time", label: "ครบรอบตามเวลา", hint: "ทบทวนตามรอบ แม้ไม่มีอะไรเกิดขึ้น" },
+] as const;
+export type ExtraSignal = (typeof EXTRA_SIGNALS)[number]["key"];
 export const AUTO_BEAT_MS = 1300;
 /** Which news sources this browser's checks use. null means every source. */
 export const OUTLETS_KEY = "tiny.outlets";

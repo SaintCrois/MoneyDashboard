@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { safeUrl } from "../api";
 import { TinyNotesPage, TinyPage } from "../pages/Tiny";
+import { AiBrief, ReasonRow } from "./CheckCard";
+import { LEVEL_LIMITS, typedLevel } from "./model";
 import { ApiError, checkProblem, isNote, movedPct, signedPct, thaiDate, type CheckResult, type Demo, type Inventory } from "../tinyApi";
 
 const DEMO: Demo = {
@@ -39,6 +41,11 @@ function result(locked: boolean): CheckResult {
     reasons: [
       { id: "business:tourism", text: "การท่องเที่ยวและการเดินทางกำลังฟื้น", kind: "news", status: "review", status_label: "มีข่าวที่เกี่ยวข้องให้อ่าน ไทนี่ยังไม่ได้ตัดสิน", data_date: "2026-05-11",
         news: [{ id: 1, title: "ข่าวจากลิงก์ที่ไม่ใช่เว็บ", source: "Test Post", url: "javascript:alert(1)", published: "2025-03-14" }], news_count: 1 },
+    ],
+    triggers: [
+      { key: "drop", label: "ราคาลงเกิน 15% นับจากวันที่ซื้อ", state: "fired", when: "2026-02-13", detail: "" },
+      { key: "news", label: "มีข่าวที่เกี่ยวกับเหตุผลที่จด", state: "waiting", when: null, detail: "ยังไม่พบข่าวเรื่องนี้" },
+      { key: "typed", label: "ผู้บริหารเปลี่ยน", state: "uncheckable", when: null, detail: "คุณพิมพ์ข้อนี้เอง" },
     ],
     summary: { move: "ราคาลง 30.0%", reasons: "เหตุผลที่จด 1 ข้อ", note: "นี่คือตัวเลขจากข้อมูล" },
     evidence: {
@@ -138,6 +145,67 @@ describe("helpers", () => {
   });
 });
 
+describe("levels the user types", () => {
+  it("accepts a number inside the limits and nothing else", () => {
+    expect(typedLevel("12", LEVEL_LIMITS.drop)).toBe(12);
+    expect(typedLevel(" 7.5% ", LEVEL_LIMITS.drop)).toBe(7.5);
+    expect(typedLevel("0", LEVEL_LIMITS.drop)).toBeNull();
+    expect(typedLevel("95", LEVEL_LIMITS.drop)).toBeNull();
+    expect(typedLevel("-5", LEVEL_LIMITS.drop)).toBeNull();
+    expect(typedLevel("สิบ", LEVEL_LIMITS.drop)).toBeNull();
+    expect(typedLevel("2.5", LEVEL_LIMITS.months, true)).toBeNull();
+    expect(typedLevel("6", LEVEL_LIMITS.months, true)).toBe(6);
+  });
+});
+
+describe("what the AI read, shown on the card", () => {
+  const withAi = (ai: CheckResult["ai"]) => ({ ai }) as CheckResult;
+
+  it("says what the news are about even when none of them speaks to the recorded reason", () => {
+    render(
+      <AiBrief
+        result={withAi({
+          connected: true,
+          state: "called",
+          items: [],
+          overview: [],
+          counts: { related: 0, unrelated: 11 },
+          brief: { summary: "ข่าวพูดถึงสัญญาเช่าพื้นที่ของบริษัท", not_recorded: "เรื่องสัญญาเช่าพื้นที่กระทบรายได้ส่วนหนึ่ง" },
+          dropped: { มีการคาดการณ์ราคาหุ้น: 1 },
+        })}
+      />,
+    );
+    const box = screen.getByLabelText("สิ่งที่ AI อ่านได้จากข่าว").textContent ?? "";
+    expect(box).toContain("เกี่ยวกับเหตุผลที่จด 0 ชิ้น ไม่เกี่ยว 11 ชิ้น");
+    expect(box).toContain("ข่าวพูดถึงสัญญาเช่าพื้นที่ของบริษัท");
+    expect(box).toContain("เรื่องในข่าวที่ไม่อยู่ในเหตุผลที่คุณจด");
+    expect(box).toContain("ไทนี่ตัดข้อความของ AI ออก 1 ข้อ เพราะมีการคาดการณ์ราคาหุ้น");
+  });
+
+  it("says in one place when keywords found news that the AI read as not about the reason", () => {
+    const reason = { id: "business:tourism", text: "การท่องเที่ยวและการเดินทางกำลังฟื้น", kind: "news", status: "review",
+      status_label: "มีข่าวที่เกี่ยวข้องให้อ่าน ไทนี่ยังไม่ได้ตัดสิน", news_count: 4,
+      news: [{ title: "ข่าวสนามบิน", url: "https://example.com/a", source: "สำนักข่าว", published: "2026-02-13" }] } as unknown as CheckResult["reasons"][number];
+    const view = { reason_id: reason.id, lean: "unclear" as const, lean_label: "ข่าวยังไม่พอให้บอกได้", summary: "ข่าวพูดเรื่องอื่น", view: "ยังบอกไม่ได้", based_on: 0 };
+    const { container, unmount } = render(<ul><ReasonRow reason={reason} read={[]} view={view} full={false} /></ul>);
+    expect(container.textContent).toContain("โค้ดจับคู่ด้วยคำสำคัญได้ 4 ข่าว แต่ AI อ่านเนื้อข่าวแล้วเห็นว่าไม่ได้พูดถึงเหตุผลข้อนี้");
+    expect(container.textContent).not.toContain("มีข่าวที่เกี่ยวข้องให้อ่าน");
+    unmount();
+    // Before the AI has read anything, the row keeps the status the code gave it.
+    const plain = render(<ul><ReasonRow reason={reason} read={[]} full={false} /></ul>);
+    expect(plain.container.textContent).toContain("มีข่าวที่เกี่ยวข้องให้อ่าน ไทนี่ยังไม่ได้ตัดสิน");
+    expect(plain.container.textContent).toContain("ข่าวเรื่องนี้ในช่วงที่ถือ 4 ข่าว");
+  });
+
+  it("never leaves the card silent after the AI was used, and shows nothing when it was not", () => {
+    const { unmount } = render(<AiBrief result={withAi({ connected: true, state: "called", items: [], overview: [] })} />);
+    expect(screen.getByLabelText("สิ่งที่ AI อ่านได้จากข่าว").textContent).toContain("ไม่มีข้อความที่ผ่านการตรวจให้แสดง");
+    unmount();
+    render(<AiBrief result={withAi({ connected: true, state: "locked", locked: true })} />);
+    expect(screen.queryByLabelText("สิ่งที่ AI อ่านได้จากข่าว")).toBeNull();
+  });
+});
+
 describe("the chat, from picking a stock to the result card", () => {
   async function recordAndCheck() {
     render(<TinyPage />);
@@ -145,10 +213,36 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
     fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
     fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "ลงเกิน 15%" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ราคาลงเกิน 15%" }));
+    fireEvent.click(screen.getByRole("button", { name: "มีข่าวที่เกี่ยวกับเหตุผล" }));
+    fireEvent.change(screen.getByLabelText(/อย่างอื่นที่อยากให้เตือน/), { target: { value: "ผู้บริหารเปลี่ยน" } });
+    fireEvent.click(screen.getByRole("button", { name: /ตั้งตามนี้/ }));
     fireEvent.click(await screen.findByRole("button", { name: /ข้ามไปวันนี้/ }));
     return screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
   }
+
+  it("saves the typed fall, rise and months instead of fixed ones", async () => {
+    fakeBackend();
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
+    fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    const save = await screen.findByRole("button", { name: /ตั้งตามนี้/ });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    const fall = screen.getByLabelText(/ราคาลงเกินกี่เปอร์เซ็นต์/);
+    fireEvent.change(fall, { target: { value: "120" } });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(fall, { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: /ราคาขึ้นเกิน/ }));
+    fireEvent.change(screen.getByLabelText(/ราคาขึ้นเกินกี่เปอร์เซ็นต์/), { target: { value: "35" } });
+    fireEvent.click(screen.getByRole("button", { name: /ครบทุก/ }));
+    fireEvent.change(screen.getByLabelText(/ให้กลับมาทุกกี่เดือน/), { target: { value: "6" } });
+    fireEvent.click(save);
+    await screen.findByRole("button", { name: /ข้ามไปวันนี้/ });
+    const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
+    expect(saved[0]).toMatchObject({ threshold: 12, alerts: { rise_pct: 35, every_months: 6 } });
+  });
 
   it("records the purchase in this browser and shows the card", async () => {
     const calls = fakeBackend();
@@ -162,6 +256,11 @@ describe("the chat, from picking a stock to the result card", () => {
     const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ ticker: "AOT", bought_on: "2026-01-05", threshold: 15 });
+    // More than a fall in price can call Tiny back: what was chosen is saved with the purchase and shown on the card.
+    expect(saved[0].alerts).toMatchObject({ news: true, evidence: false, typed: "ผู้บริหารเปลี่ยน" });
+    expect(card.textContent).toContain("สัญญาณที่คุณตั้งไว้ เกิดขึ้นแล้ว 1 จาก 3 ข้อ");
+    expect(card.textContent).toContain("เกิดขึ้นแล้ว 13 ก.พ. 69");
+    expect(card.textContent).toContain("ไทนี่เฝ้าดูให้ไม่ได้");
     expect(calls).toContain("POST /api/tiny/check");
   });
 

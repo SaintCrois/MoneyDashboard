@@ -39,6 +39,15 @@ ReasonId = Annotated[str, StringConstraints(min_length=1, max_length=220)]
 OutletName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
 
 
+class Alerts(BaseModel):
+    """What the user asked Tiny to come back on, besides the fall in price they always set."""
+    rise_pct: Optional[float] = Field(default=None, gt=0, le=500)
+    evidence: bool = False            # a figure behind a recorded reason changed
+    news: bool = False                # news about a recorded reason appeared
+    every_months: Optional[int] = Field(default=None, ge=1, le=24)
+    typed: Optional[str] = Field(default=None, max_length=200)   # the user's own words; kept, not watched
+
+
 class ThesisCheckRequest(BaseModel):
     ticker: str = Field(..., min_length=1, max_length=20)
     bought_on: date
@@ -51,6 +60,7 @@ class ThesisCheckRequest(BaseModel):
     # Present only when the person asks for the AI reading of this check: the team's access
     # code, typed for this one request. Absent means the check runs on code alone.
     ai_code: Optional[str] = Field(default=None, max_length=200)
+    alerts: Optional[Alerts] = None
 
 
 class FeedAddress(BaseModel):
@@ -361,7 +371,8 @@ def check(body: ThesisCheckRequest, request: Request, db: Session = Depends(get_
         result = check_thesis(company, body.bought_on, as_of, body.reason_ids,
                               body.drop_threshold_pct, articles,
                               total_articles=db.query(func.count(NewsArticle.id)).scalar(),
-                              chosen_outlets=None if body.outlets is None else len(body.outlets))
+                              chosen_outlets=None if body.outlets is None else len(body.outlets),
+                              alerts=body.alerts.model_dump() if body.alerts else None)
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -375,7 +386,9 @@ def check(body: ThesisCheckRequest, request: Request, db: Session = Depends(get_
     news = [{"id": a["id"], "title": a["title"], "summary": a.get("summary"), "source": a["source"], "url": a["url"],
              "published": a.get("published_at")} for a in matched]
     # An id this system does not know is not a reason the user recorded; the model never sees it.
-    reasons = [{"id": r["id"], "text": r["text"]} for r in result["reasons"] if r["kind"] != "unknown"]
+    # A reason the user typed is kept and shown as typed, without a verdict (organiser advice,
+    # 3 Dec 2026), so it is not sent to the model either.
+    reasons = [{"id": r["id"], "text": r["text"]} for r in result["reasons"] if r["kind"] not in ("unknown", "typed")]
     return apply_ai(result, read_for_check(db, model, reasons, news, may_call, needs_code=tiny_access.code_required()))
 
 
@@ -386,6 +399,7 @@ class Holding(BaseModel):
     bought_on: date
     threshold: float = Field(15, gt=0, le=90)
     reason_ids: list[ReasonId] = Field(default_factory=list, max_length=6)
+    alerts: Optional[Alerts] = None
 
 
 class OverviewRequest(BaseModel):
@@ -417,7 +431,8 @@ def overview(body: OverviewRequest, db: Session = Depends(get_db)):
             continue
         try:
             articles = _window_articles(db, holding.bought_on, as_of, body.outlets)
-            checked = check_thesis(company, holding.bought_on, as_of, holding.reason_ids, holding.threshold, articles)
+            checked = check_thesis(company, holding.bought_on, as_of, holding.reason_ids, holding.threshold, articles,
+                                   alerts=holding.alerts.model_dump() if holding.alerts else None)
             start, end = date.fromisoformat(checked["period"]["start"]), date.fromisoformat(checked["period"]["end"])
             series = return_series(ticker, start, end)
             crossed = first_day_at_or_below(ticker, start, end, holding.threshold)
@@ -433,6 +448,7 @@ def overview(body: OverviewRequest, db: Session = Depends(get_db)):
         rows.append({**base, "name": company["name"], "period": checked["period"], "days_held": (end - start).days,
                      "change_pct": checked["rule"]["change_pct"], "hit": checked["rule"]["hit"],
                      "crossed_on": crossed.isoformat() if crossed else None,
+                     "triggers": checked["triggers"],
                      "bars": market["bars"], "gaps": market["gaps"],
                      "reasons": [{"id": r["id"], "text": r["text"], "kind": r["kind"], "status": r["status"],
                                   "status_label": r["status_label"]} for r in checked["reasons"]],

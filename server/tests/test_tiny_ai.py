@@ -181,3 +181,35 @@ def test_talk_about_the_business_is_not_mistaken_for_a_price_forecast():
         assert not forecasts_price(text), text
     for text in ["ราคาหุ้นน่าจะฟื้นตัว", "หุ้นตัวนี้มีแนวโน้มลงต่อ", "เป้าราคาอยู่ที่ 60 บาท", "target price 60"]:
         assert forecasts_price(text), text
+
+
+def test_when_no_news_speaks_to_the_reason_the_model_still_says_what_the_news_are_about():
+    items = [{"article_id": 1, "reason_id": "business:tourism", "relation": "unrelated", "why": "เป็นเรื่องสัญญาเช่าพื้นที่"},
+             {"article_id": 2, "reason_id": "business:tourism", "relation": "unrelated", "why": "เป็นเรื่องสัญญาเช่าพื้นที่"}]
+    overview = [{"reason_id": "business:tourism", "lean": "unclear", "summary": "ข่าวที่อ่านไม่ได้พูดถึงการท่องเที่ยว",
+                 "view": "ยังบอกไม่ได้ว่าเหตุผลข้อนี้เปลี่ยนหรือไม่"}]
+
+    def model(system, user, schema):
+        return {"items": items, "overview": overview,
+                "brief": {"summary": "ข่าวพูดถึงเรื่องของสนามบิน", "not_recorded": "มีเรื่องสัญญาเช่าพื้นที่ ซึ่งไม่อยู่ในเหตุผลที่จด"}}, {}
+
+    reading = read_news(REASONS, ARTICLES, model)
+    assert reading["items"] == [] and reading["counts"] == {"related": 0, "unrelated": 2}
+    assert reading["overview"][0]["lean"] == "unclear" and reading["overview"][0]["based_on"] == 0
+    assert reading["brief"] == {"summary": "ข่าวพูดถึงเรื่องของสนามบิน", "not_recorded": "มีเรื่องสัญญาเช่าพื้นที่ ซึ่งไม่อยู่ในเหตุผลที่จด"}
+
+
+def test_a_view_that_leans_without_any_checked_item_is_dropped_and_counted():
+    overview = [{"reason_id": "dividend", "lean": "supports", "summary": "ข่าวพูดถึงเงินปันผล", "view": "ปันผลยังเป็นไปตามที่จดไว้"}]
+    reading = read_news(REASONS, ARTICLES, _model_with_overview([GOOD_ITEM], overview))
+    assert reading["overview"] == [] and reading["dropped"] == {"ความเห็นไม่มีข่าวที่ผ่านการตรวจรองรับ": 1}
+
+
+def test_the_brief_goes_through_the_same_checks_as_every_other_sentence():
+    def model(system, user, schema):
+        return {"items": [GOOD_ITEM], "overview": [],
+                "brief": {"summary": "นักวิเคราะห์ให้ราคาเป้าหมายใหม่", "not_recorded": "บริษัทมีหนี้ 999 ล้านบาท"}}, {}
+
+    reading = read_news(REASONS, ARTICLES, model)
+    assert reading["brief"] == {}
+    assert reading["dropped"] == {"มีการคาดการณ์ราคาหุ้น": 1, "มีตัวเลขที่ไม่ได้อยู่ในข่าว": 1}

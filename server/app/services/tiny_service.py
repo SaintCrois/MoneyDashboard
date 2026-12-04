@@ -20,6 +20,7 @@ Rules
 - When data is missing the status is "no_data"; nothing is filled in.
 """
 
+import calendar
 from datetime import date
 from typing import Optional
 
@@ -28,6 +29,8 @@ from app.services.price_split_service import (
     PriceDataUnavailable,
     data_mode,
     endpoints,
+    first_day_at_or_above,
+    first_day_at_or_below,
     load_prices,
     split_move,
 )
@@ -196,7 +199,9 @@ def _check_business(reason_id: str, company: dict, articles: list) -> dict:
         body = ((article.get("title") or "") + " " + (article.get("summary") or "")).casefold()
         if any(contains(body, term) for term in terms):
             hits.append(_brief(article))
+    days = [hit["published"] for hit in hits if hit["published"]]
     return {"id": reason_id, "text": text, "kind": "news", "news": hits[:5], "news_count": len(hits),
+            "first_news_on": min(days) if days else None,
             "status": "review" if hits else "no_data",
             "note": "ระบบหาข่าวที่เกี่ยวข้องมาให้อ่าน ยังไม่ได้ตัดสินว่าเหตุผลนี้จริงหรือไม่จริง"
             if hits else "ยังไม่พบข่าวเรื่องนี้ตั้งแต่วันที่ซื้อ"}
@@ -250,6 +255,67 @@ def _compare(split) -> dict:
            + ("กลุ่มคือค่าเฉลี่ยแบบเดียวกันของหุ้นตัวอื่นในหมวดเดียวกัน ไม่นับหุ้นตัวที่เช็ก " if group else "")
            + "คำว่าจุดหมายถึงผลต่างของเปอร์เซ็นต์ เช่น ลง 30% เทียบกับลง 12% ต่างกัน 18 จุด")
     return {"bars": bars, "gaps": gaps, "explain": explain, "caution": COMPARE_CAUTION, "how_calculated": how, "group": group}
+
+
+def _add_months(day: date, months: int) -> date:
+    year, month = day.year + (day.month - 1 + months) // 12, (day.month - 1 + months) % 12 + 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def _triggers(ticker: str, split, reasons: list, drop_threshold_pct: float, alerts: Optional[dict],
+              path: Optional[str]) -> list:
+    """The signals the user asked Tiny to come back on, and whether each has happened by now.
+
+    A fall in price is only one reason to look again. The thesis can break while the price
+    holds (a cut dividend), news can arrive before any move, and a rise is also a moment to
+    ask whether the reason still stands. Each signal is checked by code; a signal the user
+    typed is kept and shown, because nothing here can watch for it.
+    """
+    alerts = alerts or {}
+    out = []
+
+    crossed = first_day_at_or_below(ticker, split.start, split.end, drop_threshold_pct, path)
+    out.append({"key": "drop", "label": f"ราคาลงเกิน {drop_threshold_pct:g}% นับจากวันที่ซื้อ",
+                "state": "fired" if crossed else "waiting", "when": crossed.isoformat() if crossed else None,
+                "detail": "" if crossed else "ยังไม่เคยลงถึงระดับนี้"})
+
+    if alerts.get("rise_pct"):
+        rose = first_day_at_or_above(ticker, split.start, split.end, alerts["rise_pct"], path)
+        out.append({"key": "rise", "label": f"ราคาขึ้นเกิน {alerts['rise_pct']:g}% นับจากวันที่ซื้อ",
+                    "state": "fired" if rose else "waiting", "when": rose.isoformat() if rose else None,
+                    "detail": "" if rose else "ยังไม่เคยขึ้นถึงระดับนี้"})
+
+    if alerts.get("evidence"):
+        metrics = [r for r in reasons if r["kind"] == "metric"]
+        changed = [r["text"] for r in metrics if r["status"] == "changed"]
+        out.append({"key": "evidence", "label": "ตัวเลขของเหตุผลที่จดเปลี่ยนไปจากวันที่ซื้อ",
+                    "state": "fired" if changed else "waiting" if metrics else "uncheckable", "when": None,
+                    "detail": ("เปลี่ยนแล้ว: " + " กับ ".join(changed)) if changed
+                              else "ยังไม่เปลี่ยนเกินเกณฑ์" if metrics else "รายการนี้ไม่ได้จดเหตุผลที่เป็นตัวเลข จึงไม่มีอะไรให้เทียบ"})
+
+    if alerts.get("news"):
+        about = [r for r in reasons if r["kind"] == "news"]
+        found = sum(r.get("news_count", 0) for r in about)
+        first = min((r["first_news_on"] for r in about if r.get("first_news_on")), default=None)
+        out.append({"key": "news", "label": "มีข่าวที่เกี่ยวกับเหตุผลที่จด",
+                    "state": "fired" if found else "waiting" if about else "uncheckable", "when": first,
+                    "detail": f"พบ {found} ข่าว จับคู่ด้วยคำสำคัญ อาจมีข่าวที่ไม่ตรง" if found
+                              else "ยังไม่พบข่าวเรื่องนี้" if about else "รายการนี้ไม่ได้จดเหตุผลเรื่องธุรกิจ จึงไม่มีเรื่องให้ตามข่าว"})
+
+    months = alerts.get("every_months")
+    if months:
+        due, rounds = _add_months(split.start, months), 0
+        while _add_months(split.start, months * (rounds + 1)) <= split.end:
+            rounds += 1
+        out.append({"key": "time", "label": f"ครบทุก {months} เดือน นับจากวันที่ซื้อ",
+                    "state": "fired" if rounds else "waiting", "when": due.isoformat() if rounds else None,
+                    "detail": f"ครบแล้ว {rounds} รอบ" if rounds else f"รอบแรกครบวันที่ {due.isoformat()}"})
+
+    typed = " ".join((alerts.get("typed") or "").split())[:TYPED_MAX_LENGTH]
+    if typed:
+        out.append({"key": "typed", "label": typed, "state": "uncheckable", "when": None,
+                    "detail": "คุณพิมพ์ข้อนี้เอง ไทนี่เก็บไว้ให้เห็นทุกครั้งที่เช็ก แต่ยังเฝ้าดูเรื่องนี้ให้ไม่ได้"})
+    return out
 
 
 def _reasons_line(reasons: list) -> str:
@@ -315,7 +381,7 @@ def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named
 
 def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, drop_threshold_pct: float,
                  articles: list, path: Optional[str] = None, total_articles: Optional[int] = None,
-                 chosen_outlets: Optional[int] = None) -> dict:
+                 chosen_outlets: Optional[int] = None, alerts: Optional[dict] = None) -> dict:
     """Everything Tiny shows on the day it calls the user back to a holding."""
     ticker = (company.get("ticker") or "").upper()
     split = split_move(ticker, bought_on, as_of, path)
@@ -367,6 +433,8 @@ def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, 
             "hit": split.stock_return * 100 <= -abs(drop_threshold_pct),
         },
         "reasons": reasons,
+        # Every signal the user asked to be called back on, and whether it has happened by this day.
+        "triggers": _triggers(ticker, split, reasons, drop_threshold_pct, alerts, path),
         "summary": _summary(split, reasons),
         "evidence": {
             "relevance": {"news": [_brief(item["article"]) for item in named[:5]], "count": len(named),
@@ -427,8 +495,11 @@ def apply_ai(result: dict, ai: dict) -> dict:
     else:
         dropped = ai.get("dropped", {})
         cut = f" ตัดออก {sum(dropped.values())} ข้อ ({', '.join(dropped)})" if dropped else ""
+        counts = ai.get("counts") or {}
+        apart = f" AI เห็นว่าข่าว {counts['unrelated']} ชิ้นไม่เกี่ยวกับเหตุผลที่จด" if counts.get("unrelated") else ""
         step["output"] = (f"ได้ข้อความที่ผ่านการตรวจ {len(ai.get('items', []))} ข้อ "
-                          f"และความเห็นรายเหตุผล {len(ai.get('overview', []))} ข้อ{cut}")
+                          f"ความเห็นรายเหตุผล {len(ai.get('overview', []))} ข้อ "
+                          f"และ{'ได้' if ai.get('brief') else 'ไม่ได้'}สรุปข่าวรวม{apart}{cut}")
         if ai.get("stored"):
             step["output"] += f" เป็นผลที่ AI อ่านไว้แล้วเมื่อ {ai.get('read_on')} ครั้งนี้ไม่ได้เรียกโมเดลใหม่"
         elif ai.get("state") == "called":

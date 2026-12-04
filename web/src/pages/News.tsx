@@ -47,7 +47,7 @@ export function NewsPage({ level, holdings }: { level: Level; holdings: string[]
                 <div className="filters-top">
                   <div className="checks-row">
                     <Check checked={relatedOnly} onChange={setRelatedOnly} label="เฉพาะข่าวที่โยงกับหุ้นได้" />
-                    <Check checked={mine} onChange={setMine} label="เฉพาะหุ้นที่ฉันถือ" />
+                    <Check checked={mine} onChange={setMine} label="เฉพาะหุ้นที่ฉันจดไว้" />
                   </div>
                   <span className="status">{shown.length} ข่าว</span>
                 </div>

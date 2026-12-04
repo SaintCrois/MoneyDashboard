@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, UserRound } from "lucide-react";
 import { safeUrl } from "../api";
-import { movedPct, signedPct, thaiDate, type AiItem, type AiOverview, type CheckedReason, type CheckResult, type Note, type TraceStep } from "../tinyApi";
+import { movedPct, signedPct, thaiDate, type AiItem, type AiOverview, type CheckedReason, type CheckResult, type Note, type TraceStep, type Trigger } from "../tinyApi";
 import { AiAccess } from "./AiAccess";
 import { From } from "./FlowMap";
 import { type CardPart, SHOW_PART_EVENT } from "./model";
@@ -16,7 +16,9 @@ export function DataPill({ mode }: { mode: "mock" | "real" }) {
   );
 }
 
-export function StatusPill({ reason }: { reason: CheckedReason }) {
+/** `aiSaysNone`: the keyword search found news for this reason, but the model read them and tied none to it. */
+export function StatusPill({ reason, aiSaysNone = false }: { reason: CheckedReason; aiSaysNone?: boolean }) {
+  if (aiSaysNone) return <span className="tn-pill tn-pill-quiet">คำสำคัญจับข่าวได้ แต่ AI อ่านแล้วเห็นว่าไม่เกี่ยว</span>;
   const tone = reason.status === "same" ? "ok" : reason.status === "changed" || reason.status === "review" ? "flag" : "quiet";
   return <span className={`tn-pill tn-pill-${tone}`}>{reason.status_label}</span>;
 }
@@ -52,11 +54,15 @@ export function NewsLinks({ items }: { items: { id: number; title: string; sourc
 export function ReasonRow({ reason, read, view, full }: { reason: CheckedReason; read: AiItem[]; view?: AiOverview; full: boolean }) {
   const isMetric = reason.kind === "metric";
   const ratio = (value: number) => `${value.toFixed(2)}${reason.ratio_unit === "%" ? "%" : ` ${reason.ratio_unit}`}`;
+  const found = reason.news_count ?? reason.news?.length ?? 0;
+  // Two readings of the same news can differ: keywords match widely, the model reads the text.
+  // When they do, the row says so in one place instead of showing "4 news" above and "0 related" below.
+  const aiSaysNone = reason.kind === "news" && found > 0 && !!view && view.based_on === 0;
   return (
     <li className="tn-reason">
       <div className="tn-reason-head">
         <span className="tn-reason-text">{reason.text}</span>
-        <StatusPill reason={reason} />
+        <StatusPill reason={reason} aiSaysNone={aiSaysNone} />
       </div>
       {isMetric && reason.at_buy != null ? (
         <p className="tn-fine">
@@ -65,11 +71,16 @@ export function ReasonRow({ reason, read, view, full }: { reason: CheckedReason;
         </p>
       ) : null}
       {reason.kind === "news" && reason.news?.length ? (
-        full ? (
-          <NewsLinks items={reason.news} />
-        ) : (
-          <p className="tn-fine">ข่าวเรื่องนี้ในช่วงที่ถือ {reason.news_count ?? reason.news.length} ข่าว เปิดรายละเอียดเพื่ออ่าน</p>
-        )
+        <>
+          {aiSaysNone ? (
+            <p className="tn-fine">
+              โค้ดจับคู่ด้วยคำสำคัญได้ {found} ข่าว แต่ AI อ่านเนื้อข่าวแล้วเห็นว่าไม่ได้พูดถึงเหตุผลข้อนี้{full ? "" : " เปิดรายละเอียดเพื่ออ่านข่าวเอง"}
+            </p>
+          ) : full ? null : (
+            <p className="tn-fine">ข่าวเรื่องนี้ในช่วงที่ถือ {found} ข่าว เปิดรายละเอียดเพื่ออ่าน</p>
+          )}
+          {full ? <NewsLinks items={reason.news} /> : null}
+        </>
       ) : null}
       {!full ? null : isMetric ? (
         <details className="tn-details">
@@ -82,7 +93,7 @@ export function ReasonRow({ reason, read, view, full }: { reason: CheckedReason;
             </p>
           ) : null}
         </details>
-      ) : reason.note ? (
+      ) : reason.note && !aiSaysNone ? (
         <p className="tn-fine">{reason.note}</p>
       ) : null}
       {view ? (
@@ -90,7 +101,7 @@ export function ReasonRow({ reason, read, view, full }: { reason: CheckedReason;
           <p className="tn-ai-view-head">
             <span className="tn-pill tn-pill-flag">ความเห็นของ AI</span>
             <b>{view.lean_label}</b>
-            <span>จากข่าว {view.based_on} ชิ้น</span>
+            <span>{view.based_on ? `จากข่าว ${view.based_on} ชิ้น` : "ไม่มีข่าวที่ AI เห็นว่าพูดถึงข้อนี้"}</span>
           </p>
           <p>{view.summary}</p>
           <p>{view.view}</p>
@@ -152,7 +163,66 @@ export function Compare({ result }: { result: CheckResult }) {
   );
 }
 
+/** The signals the user set when recording, each with whether it has happened by the day of the check. */
+export function Triggers({ triggers }: { triggers: Trigger[] }) {
+  if (!triggers.length) return null;
+  const fired = triggers.filter((trigger) => trigger.state === "fired").length;
+  return (
+    <div className="tn-triggers">
+      <p className="tn-triggers-head">
+        สัญญาณที่คุณตั้งไว้ เกิดขึ้นแล้ว {fired} จาก {triggers.length} ข้อ
+      </p>
+      <ul>
+        {triggers.map((trigger) => (
+          <li key={trigger.key} data-state={trigger.state}>
+            <span>{trigger.label}</span>
+            <span className={`tn-pill ${trigger.state === "fired" ? "tn-pill-flag" : "tn-pill-quiet"}`}>
+              {trigger.state === "fired" ? (trigger.when ? `เกิดขึ้นแล้ว ${thaiDate(trigger.when)}` : "เกิดขึ้นแล้ว") : trigger.state === "waiting" ? "ยังไม่เกิด" : "ไทนี่เฝ้าดูให้ไม่ได้"}
+            </span>
+            {trigger.detail ? <span className="tn-fine">{trigger.detail}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** One plain line that says whether the model was used for this check, and why or why not. */
+/** The model's reading of the news as a whole: what they are about, and what they raise beyond the recorded reasons. */
+export function AiBrief({ result }: { result: CheckResult }) {
+  const ai = result.ai;
+  const brief = ai?.brief;
+  const shown = ai?.state === "called" || ai?.state === "stored";
+  if (!shown) return null;
+  const counts = ai?.counts;
+  const cut = Object.entries(ai?.dropped ?? {});
+  const nothing = !brief?.summary && !brief?.not_recorded && !(ai?.overview?.length || ai?.items?.length);
+  return (
+    <div className="tn-ai-brief" aria-label="สิ่งที่ AI อ่านได้จากข่าว">
+      <p className="tn-ai-view-head">
+        <span className="tn-pill tn-pill-flag">AI สรุปข่าวที่อ่าน</span>
+        {counts ? (
+          <span>
+            เกี่ยวกับเหตุผลที่จด {counts.related} ชิ้น ไม่เกี่ยว {counts.unrelated} ชิ้น
+          </span>
+        ) : null}
+      </p>
+      {brief?.summary ? <p>{brief.summary}</p> : null}
+      {brief?.not_recorded ? (
+        <p>
+          <b>เรื่องในข่าวที่ไม่อยู่ในเหตุผลที่คุณจด</b> {brief.not_recorded}
+        </p>
+      ) : null}
+      {nothing ? <p>AI อ่านข่าวแล้ว แต่ไม่มีข้อความที่ผ่านการตรวจให้แสดง ลองอ่านข่าวต้นทางในรายละเอียด</p> : null}
+      {cut.length ? (
+        <p className="tn-fine">
+          ไทนี่ตัดข้อความของ AI ออก {cut.reduce((sum, [, n]) => sum + n, 0)} ข้อ เพราะ{cut.map(([why]) => why).join(" และ")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function AiLine({ result, onAskAi }: { result: CheckResult; onAskAi?: (code: string) => Promise<void> }) {
   const ai = result.ai;
   const read = ai?.read?.articles ?? 0;
@@ -291,10 +361,12 @@ export function CheckCard({
           <p>
             {thaiDate(result.period.start)} ถึง {thaiDate(result.period.end)} นับจากวันที่คุณซื้อ
           </p>
-          <p>{hit ? `ถึงระดับลง ${threshold}% ที่คุณตั้งไว้` : `ยังไม่ถึงระดับลง ${threshold}% ที่คุณตั้งไว้`}</p>
+          {result.triggers?.length ? null : <p>{hit ? `ถึงระดับลง ${threshold}% ที่คุณตั้งไว้` : `ยังไม่ถึงระดับลง ${threshold}% ที่คุณตั้งไว้`}</p>}
         </div>
         <DataPill mode={result.data_mode} />
       </header>
+
+      <Triggers triggers={result.triggers ?? []} />
 
       <section data-part="parts">
         <h4>เทียบกับตลาดและหุ้นกลุ่มเดียวกัน ในช่วงเดียวกัน</h4>
@@ -314,7 +386,7 @@ export function CheckCard({
       </section>
 
       <section data-part="reasons">
-        <h4>เหตุผลที่คุณจดไว้ กับข้อมูลล่าสุด</h4>
+        <h4>เหตุผลที่คุณจดไว้ กับข้อมูล ณ {thaiDate(result.period.end)}</h4>
         {open ? <From sources={["note", "prices", "news"]} how={aiUsed ? "โค้ดเทียบทีละข้อ แล้ว AI อ่านข่าวประกอบ" : "โค้ดเทียบทีละข้อ"} /> : null}
         <ul className="tn-reasons">
           {result.reasons.map((reason) => (
@@ -327,6 +399,7 @@ export function CheckCard({
             />
           ))}
         </ul>
+        <AiBrief result={result} />
         <AiLine result={result} onAskAi={onAskAi} />
       </section>
 

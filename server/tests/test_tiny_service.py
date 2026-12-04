@@ -259,7 +259,7 @@ def test_ai_result_is_attached_and_logged_without_touching_computed_parts(price_
     apply_ai(result, ai)
     step = result["trace"][6]
     assert step["source"] == "โมเดล stand-in" and "ไม่ส่งราคา" in step["input"]
-    assert step["output"] == "ได้ข้อความที่ผ่านการตรวจ 1 ข้อ และความเห็นรายเหตุผล 0 ข้อ ตัดออก 2 ข้อ (มีตัวเลขที่ไม่ได้อยู่ในข่าว)"
+    assert step["output"] == "ได้ข้อความที่ผ่านการตรวจ 1 ข้อ ความเห็นรายเหตุผล 0 ข้อ และไม่ได้สรุปข่าวรวม ตัดออก 2 ข้อ (มีตัวเลขที่ไม่ได้อยู่ในข่าว)"
     assert not any("ยังไม่ได้ใช้ AI" in limit for limit in result["limits"])
     assert before == (result["rule"], result["evidence"]["market"]["stock_pct"], [r["status"] for r in result["reasons"]])
 
@@ -290,3 +290,32 @@ def test_the_ai_step_says_whether_the_model_was_called(price_file):
     assert called["output"].startswith("เรียก AI หนึ่งครั้ง ส่งเข้า 900 โทเคน ได้คำตอบ 120 โทเคน")
     stored = apply_ai(fresh(), {**base, "state": "stored", "stored": True, "read_on": "2026-12-04"})["trace"][6]
     assert "ครั้งนี้ไม่ได้เรียกโมเดลใหม่" in stored["output"] and "เรียก AI หนึ่งครั้ง" not in stored["output"]
+
+
+def test_the_fall_in_price_is_always_a_signal_and_others_are_added_when_asked(price_file):
+    plain = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend"], 15, ARTICLES, path=price_file)
+    assert [t["key"] for t in plain["triggers"]] == ["drop"]
+    assert plain["triggers"][0]["state"] == "fired" and plain["triggers"][0]["when"]      # the test stock falls 20%
+
+    asked = {"rise_pct": 20, "evidence": True, "news": True, "every_months": 1, "typed": "ผู้บริหารลาออก"}
+    full = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "business:tourism"], 15, ARTICLES,
+                        path=price_file, alerts=asked)
+    by_key = {t["key"]: t for t in full["triggers"]}
+    assert list(by_key) == ["drop", "rise", "evidence", "news", "time", "typed"]
+    assert by_key["rise"]["state"] == "waiting"
+    assert by_key["news"]["state"] == "fired" and by_key["news"]["when"]
+    assert by_key["typed"]["state"] == "uncheckable" and by_key["typed"]["label"] == "ผู้บริหารลาออก"
+    assert all(t["state"] in ("fired", "waiting", "uncheckable") for t in full["triggers"])
+
+
+def test_a_signal_with_nothing_to_watch_says_so(price_file):
+    result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["typed:เพื่อนบอกมา"], 15, ARTICLES, path=price_file,
+                          alerts={"evidence": True, "news": True})
+    by_key = {t["key"]: t for t in result["triggers"]}
+    assert by_key["evidence"]["state"] == "uncheckable" and by_key["news"]["state"] == "uncheckable"
+
+
+def test_months_are_added_on_the_calendar():
+    from app.services.tiny_service import _add_months
+    assert _add_months(date(2025, 1, 31), 1) == date(2025, 2, 28)
+    assert _add_months(date(2025, 11, 15), 3) == date(2026, 2, 15)

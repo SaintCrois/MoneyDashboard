@@ -26,7 +26,7 @@ DAILY_ENV = "GEMINI_MAX_CALLS_PER_DAY"
 DEFAULT_DAILY_CALLS = 200
 # Part of every stored reading's key. Raise it when the prompt or the checks change,
 # so readings made under the old rules are not shown again.
-RULES_VERSION = "5"
+RULES_VERSION = "6"
 
 LOCKED_NOTE = "ไทนี่ยังไม่ได้ให้ AI อ่านข่าวของการเช็กครั้งนี้ AI ทำงานเฉพาะเมื่อคุณสั่ง และต้องใส่รหัสของทีมทุกครั้ง"
 USED_UP_NOTE = "วันนี้เรียก AI ครบจำนวนที่ทีมตั้งไว้แล้ว ผลในการ์ดนี้จึงมาจากโค้ดอย่างเดียว"

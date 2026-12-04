@@ -30,6 +30,17 @@ const INDUSTRY_ICON: Record<string, LucideIcon> = {
   consumer: ShoppingBasket,
 };
 
+/** The company's logo on a white tile, from the ticker alone. Nothing when there is no logo file: the ticker is always written beside it. */
+export function StockLogo({ ticker, large = false }: { ticker: string; large?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (!LOGOS.has(ticker) || failed) return null;
+  return (
+    <span className={`ind-tile is-logo${large ? " is-lg" : ""}`}>
+      <img src={`/logos/${ticker}.svg`} alt="" width={large ? 42 : 34} height={large ? 42 : 34} onError={() => setFailed(true)} />
+    </span>
+  );
+}
+
 /**
  * The company's logo on a white tile, or a pastel tile with the industry's icon
  * when there is no logo file. Decorative: the ticker is always written next to it.

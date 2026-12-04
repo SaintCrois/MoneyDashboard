@@ -386,3 +386,12 @@ def first_day_at_or_below(symbol: str, start: date, end: date, drop_pct: float, 
         return None
     floor = rows[0].adj_close * (1 - abs(drop_pct) / 100)
     return next((row.day for row in rows[1:] if row.adj_close <= floor), None)
+
+
+def first_day_at_or_above(symbol: str, start: date, end: date, rise_pct: float, path: Optional[str] = None) -> Optional[date]:
+    """The first trading day on which the stock was up by ``rise_pct`` percent or more since ``start``."""
+    rows = load_prices(symbol.strip().upper(), start, end, path)
+    if not rows:
+        return None
+    ceiling = rows[0].adj_close * (1 + abs(rise_pct) / 100)
+    return next((row.day for row in rows[1:] if row.adj_close >= ceiling), None)

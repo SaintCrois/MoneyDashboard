@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { api } from "../api";
 import { useLoad, useStored } from "../hooks";
+import { StockLogo } from "../pages/shared";
 import {
   checkProblem,
   signedPct,
@@ -12,7 +14,7 @@ import {
   type Overview as OverviewData,
   type OverviewHolding,
 } from "../tinyApi";
-import { CheckCard, DataPill, SourceLink } from "./CheckCard";
+import { CheckCard, DataPill, SourceLink, Triggers } from "./CheckCard";
 import { OUTLETS_KEY } from "./model";
 
 /**
@@ -118,9 +120,15 @@ function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; n
   return (
     <section className="tn-panel tn-ov-detail" aria-label={`รายละเอียดของ ${holding.ticker}`}>
       <header className="tn-ov-figure">
-        <p className="tn-ov-label">
-          {holding.ticker} ตั้งแต่วันที่ซื้อ {thaiDate(holding.period.start)} ถึง {thaiDate(holding.period.end)}
-        </p>
+        <div className="tn-ov-who">
+          <StockLogo ticker={holding.ticker} large />
+          <div>
+            <h2>{holding.ticker}</h2>
+            <p className="tn-ov-label">
+              ตั้งแต่วันที่ซื้อ {thaiDate(holding.period.start)} ถึง {thaiDate(holding.period.end)}
+            </p>
+          </div>
+        </div>
         <p className={`tn-ov-big${holding.change_pct <= -0.05 ? " is-down" : holding.change_pct >= 0.05 ? " is-up" : ""}`}>{pct(holding.change_pct)}</p>
         <ul className="tn-ov-versus">
           {others.map((bar) => (
@@ -143,6 +151,8 @@ function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; n
       <MoveChart holding={holding} />
       <p className="tn-fine">เป็นการเทียบว่าหุ้นขยับไปพร้อมกับตลาดและกลุ่มหรือไม่ ไม่ได้บอกว่าราคาขยับเพราะอะไร</p>
 
+      <Triggers triggers={holding.triggers ?? []} />
+
       <dl className="tn-ov-tiles">
         <div>
           <dt>ระดับที่คุณตั้งไว้ ลง {holding.threshold}%</dt>
@@ -159,6 +169,10 @@ function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; n
           </dd>
         </div>
       </dl>
+      <a className="tn-link" href={`#/stock/${holding.ticker}`}>
+        อ่านข่าวทั้งหมดของ {holding.ticker}
+        <ArrowRight aria-hidden size={14} />
+      </a>
 
       <div>
         <h3>เหตุผลที่จดไว้ กับข้อมูลล่าสุด</h3>
@@ -215,11 +229,24 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
   const [picked, setPicked] = useState<string | null>(null);
   const [filling, setFilling] = useState(false);
   const key = notes.map((note) => note.id).join("|");
-  const [state] = useLoad<OverviewData | null>(() => (notes.length ? tinyApi.overview(notes, outlets) : Promise.resolve(null)), [key, outlets?.join("|")]);
+  const [refresh, setRefresh] = useState<{ busy: boolean; said: string }>({ busy: false, said: "" });
+  const [state, reload] = useLoad<OverviewData | null>(() => (notes.length ? tinyApi.overview(notes, outlets) : Promise.resolve(null)), [key, outlets?.join("|")]);
   const data = state.status === "ready" ? state.data : null;
   const good = useMemo(() => (data ? data.holdings.filter((h): h is OverviewHolding => !("error" in h)) : []), [data]);
   const current = good.find((h) => h.id === picked) ?? good[0];
   const noteOf = (id: string) => notes.find((note) => note.id === id);
+
+  /** Pull the newest items from the news feeds, then recount. On the public site this is skipped when the feeds were checked recently. */
+  async function pullNews() {
+    setRefresh({ busy: true, said: "" });
+    try {
+      const got = await api.ingest();
+      setRefresh({ busy: false, said: got.ingested > 0 ? `ได้ข่าวใหม่ ${got.ingested} ข่าว` : "ยังไม่มีข่าวใหม่" });
+      reload();
+    } catch {
+      setRefresh({ busy: false, said: "ดึงข่าวไม่สำเร็จ ลองอีกครั้ง" });
+    }
+  }
 
   /** One click fills the dashboard with the demo stocks, each bought at the start of its steepest fall. */
   async function addSamples() {
@@ -281,8 +308,8 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
           <dt>หุ้นที่จดไว้</dt>
         </div>
         <div>
-          <dd>{good.filter((h) => h.crossed_on).length}</dd>
-          <dt>ตัวที่เคยลงถึงระดับที่ตั้งไว้</dt>
+          <dd>{good.filter((h) => (h.triggers ?? []).some((trigger) => trigger.state === "fired")).length}</dd>
+          <dt>ตัวที่มีสัญญาณที่ตั้งไว้เกิดขึ้นแล้ว</dt>
         </div>
         <div>
           <dd>{data.totals.changed_reasons}</dd>
@@ -322,7 +349,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                   <th scope="col">กลุ่ม</th>
                   <th scope="col">ตลาด</th>
                   <th scope="col" title="หุ้นนี้ลบด้วยตลาด เป็นจุดเปอร์เซ็นต์">ต่างตลาด</th>
-                  <th scope="col">ระดับที่ตั้ง</th>
+                  <th scope="col" title="สัญญาณที่ตั้งไว้ เกิดขึ้นแล้วกี่ข้อ">สัญญาณ</th>
                   <th scope="col">ข่าว</th>
                 </tr>
               </thead>
@@ -334,23 +361,24 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                   return (
                     <tr key={h.id} aria-selected={h.id === current?.id} onClick={() => setPicked(h.id)}>
                       <th scope="row">
-                        <button type="button" onClick={() => setPicked(h.id)}>
-                          {h.ticker}
-                        </button>
-                        <span>ซื้อ {thaiDate(h.bought_on)}</span>
+                        <StockLogo ticker={h.ticker} />
+                        <span className="tn-ov-name">
+                          <button type="button" onClick={() => setPicked(h.id)}>
+                            {h.ticker}
+                          </button>
+                          <span>ซื้อ {thaiDate(h.bought_on)}</span>
+                        </span>
                       </th>
                       <Heat value={h.change_pct} />
                       <Heat value={peers ? peers.pct : null} />
                       <Heat value={market ? market.pct : null} />
                       <Heat value={gap ? gap.points : null} points />
                       <td>
-                        {h.hit ? (
-                          <span className="tn-pill tn-pill-flag">ต่ำกว่าอยู่</span>
-                        ) : h.crossed_on ? (
-                          <span className="tn-pill tn-pill-flag">เคยถึง</span>
-                        ) : (
-                          <span className="tn-pill tn-pill-quiet">ยังไม่เคย</span>
-                        )}
+                        {(() => {
+                          const set = h.triggers ?? [];
+                          const fired = set.filter((trigger) => trigger.state === "fired").length;
+                          return <span className={`tn-pill ${fired ? "tn-pill-flag" : "tn-pill-quiet"}`}>เกิดแล้ว {fired} จาก {set.length}</span>;
+                        })()}
                       </td>
                       <td className="tn-ov-num">{h.news.related}</td>
                     </tr>
@@ -380,7 +408,18 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
       </div>
 
       <section className="tn-panel">
-        <h2>ข่าวล่าสุดที่เกี่ยวกับหุ้นที่จดไว้</h2>
+        <header className="tn-ov-newshead">
+          <h2>ข่าวล่าสุดที่เกี่ยวกับหุ้นที่จดไว้</h2>
+          <button type="button" className="tn-btn tn-btn-ghost" disabled={refresh.busy} onClick={() => void pullNews()}>
+            <RefreshCw aria-hidden size={15} />
+            {refresh.busy ? "กำลังดึงข่าว" : "ดึงข่าวล่าสุด"}
+          </button>
+          {refresh.said ? (
+            <span className="tn-fine" role="status">
+              {refresh.said}
+            </span>
+          ) : null}
+        </header>
         {data.feed.length ? (
           <ul className="tn-ov-feed">
             {data.feed.map((item) => (

@@ -38,6 +38,7 @@ def test_check_has_what_the_card_reads(client):
     assert _has(result, "ticker", "company", "period.start", "period.end", "data_mode",
                 "rule.threshold_pct", "rule.change_pct", "rule.hit",
                 "reasons.id", "reasons.text", "reasons.kind", "reasons.status", "reasons.status_label", "reasons.data_date",
+                "triggers.key", "triggers.label", "triggers.state", "triggers.when", "triggers.detail",
                 "summary.move", "summary.reasons", "summary.note",
                 "evidence.relevance.news", "evidence.relevance.count", "evidence.potential_impact",
                 "evidence.market.stock_pct", "evidence.market.bars.key", "evidence.market.bars.label",
@@ -72,7 +73,7 @@ def test_overview_has_what_the_dashboard_reads(client):
     good = [row for row in data["holdings"] if "error" not in row]
     assert len(good) == len(demo["stocks"]) and data["holdings"][-1]["error"]
     assert _has({"h": good}, "h.id", "h.ticker", "h.name", "h.period.start", "h.period.end", "h.days_held", "h.change_pct",
-                "h.hit", "h.crossed_on", "h.threshold", "h.bars.key", "h.bars.pct", "h.gaps.text", "h.reasons.status_label",
+                "h.hit", "h.crossed_on", "h.threshold", "h.triggers.state", "h.bars.key", "h.bars.pct", "h.gaps.text", "h.reasons.status_label",
                 "h.news.related", "h.news.latest", "h.series.days", "h.series.stock", "h.series.market") == []
     for row in good:
         series = row["series"]

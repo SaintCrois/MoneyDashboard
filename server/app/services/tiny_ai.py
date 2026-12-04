@@ -114,13 +114,17 @@ def invented_numbers(sentence: str, source: str) -> list:
 
 
 READ_SYSTEM = (
-    "คุณช่วยนักลงทุนมือใหม่อ่านข่าวเทียบกับเหตุผลที่เขาจดไว้ตอนซื้อหุ้น มีงานสองอย่าง "
+    "คุณช่วยนักลงทุนมือใหม่อ่านข่าวเทียบกับเหตุผลที่เขาจดไว้ตอนซื้อหุ้น มีงานสามอย่าง "
     "งานแรก items: บอกว่าข่าวแต่ละชิ้นเกี่ยวกับเหตุผลแต่ละข้อยังไง เขียน why สั้น ๆ ไม่เกินสองประโยค "
-    "งานที่สอง overview: สำหรับเหตุผลแต่ละข้อที่มีข่าวเกี่ยวข้อง ให้เขียน summary สรุปว่าข่าวที่เกี่ยวกับข้อนั้นพูดถึงอะไร ไม่เกินสามประโยค "
+    "งานที่สอง overview: ต้องเขียนให้ครบทุกเหตุผลที่ส่งมา ข้อละหนึ่งรายการ เขียน summary สรุปว่าข่าวที่เกี่ยวกับข้อนั้นพูดถึงอะไร ไม่เกินสามประโยค "
     "แล้วเขียน view เป็นความเห็นของคุณว่า เมื่อดูข่าวรวมกัน เรื่องของธุรกิจกำลังไปทางไหนเมื่อเทียบกับเหตุผลข้อนั้น "
     "และยังขาดข้อมูลอะไรจึงจะมั่นใจได้ ไม่เกินสามประโยค แล้วเลือก lean เป็น supports, contradicts, mixed หรือ unclear "
-    "กติกา: ใช้เฉพาะข้อความของข่าวที่ให้มา ห้ามเติมข้อเท็จจริงหรือตัวเลขที่ไม่มีในข่าว "
+    "ถ้าไม่มีข่าวชิ้นไหนพูดถึงเรื่องของเหตุผลข้อนั้น ให้เลือก unclear แล้วบอกใน summary ว่าข่าวที่อ่านไม่ได้พูดถึงเรื่องนี้ และข่าวพูดเรื่องอะไรแทน "
+    "งานที่สาม brief: เขียน summary สรุปว่าข่าวทั้งหมดที่ให้มาพูดถึงเรื่องอะไรของบริษัทเป็นหลัก ไม่เกินสามประโยค "
+    "แล้วเขียน not_recorded ว่ามีเรื่องสำคัญของธุรกิจเรื่องไหนในข่าว ที่ไม่อยู่ในเหตุผลที่เขาจดไว้ และเรื่องนั้นกระทบธุรกิจด้านไหน ไม่เกินสองประโยค ถ้าไม่มีให้เว้นว่าง "
+    "กติกา: ใช้เฉพาะข้อความของข่าวที่ให้มา ห้ามเติมข้อเท็จจริงหรือตัวเลขที่ไม่มีในข่าว ไม่ต้องนับจำนวนข่าว "
     "ความเห็นต้องเป็นเรื่องของธุรกิจและเหตุผลที่จด ไม่ใช่เรื่องราคาหุ้น ห้ามคาดการณ์ราคาหุ้น ห้ามบอกว่าควรซื้อ ขาย หรือถือ "
+    "ห้ามพูดถึงราคาเป้าหมายหรือคำแนะนำซื้อขายของนักวิเคราะห์ แม้ในข่าวจะมี "
     "ถ้าข่าวไม่พอให้ตัดสิน ให้ตอบ unclear และบอกตรง ๆ ว่าไม่พอ เขียนทุกอย่างเป็นภาษาไทย "
     "ชื่อเฉพาะของต่างประเทศ เช่น ชื่อสถานที่ บริษัท หรือบุคคล ให้คงตัวสะกดภาษาอังกฤษตามที่อยู่ในข่าว ไม่ต้องทับศัพท์เป็นไทย"
 )
@@ -153,9 +157,23 @@ READ_SCHEMA = {
                 "required": ["reason_id", "lean", "summary", "view"],
             },
         },
+        "brief": {
+            "type": "object",
+            "properties": {"summary": {"type": "string"}, "not_recorded": {"type": "string"}},
+            "required": ["summary", "not_recorded"],
+        },
     },
-    "required": ["items", "overview"],
+    "required": ["items", "overview", "brief"],
 }
+
+NO_BACKING = "ความเห็นไม่มีข่าวที่ผ่านการตรวจรองรับ"
+
+
+def _source_text(article: dict) -> str:
+    """What a sentence about this article may draw on: its title, summary and date (also as a Thai year)."""
+    day = (article.get("published") or "")[:10]
+    thai_year = str(int(day[:4]) + 543) if day[:4].isdigit() else ""
+    return f"{article.get('title') or ''} {article.get('summary') or ''} {day} {thai_year}"
 
 
 def read_news(reasons: list, articles: list, model: Model) -> dict:
@@ -185,7 +203,7 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
 
     by_id = {a["id"]: a for a in articles}
     reason_ids = {r["id"] for r in reasons}
-    kept, dropped, seen = [], {}, set()
+    kept, dropped, seen, unrelated = [], {}, set(), set()
 
     def drop(reason: str) -> None:
         dropped[reason] = dropped.get(reason, 0) + 1
@@ -196,21 +214,25 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
             drop("อ้างถึงข่าวหรือเหตุผลที่ไม่ได้ส่งให้")
             continue
         why = " ".join(str(item.get("why") or "").split())[:MAX_WHY]
-        problem = problem_in(why, f"{article.get('title') or ''} {article.get('summary') or ''}")
+        if item["relation"] == "unrelated":      # nothing is shown for these, so only the count is kept
+            unrelated.add(article["id"])
+            continue
+        problem = problem_in(why, _source_text(article))
         if problem:
             drop(problem)
             continue
         pair = (article["id"], item["reason_id"])
-        if pair in seen or item["relation"] == "unrelated":
+        if pair in seen:
             continue
         seen.add(pair)
         kept.append({"article_id": article["id"], "reason_id": item["reason_id"], "relation": item["relation"],
                      "relation_label": RELATIONS[item["relation"]], "why": why,
                      "title": article.get("title"), "source": article.get("source"), "url": article.get("url"),
                      "published": (article.get("published") or "")[:10]})
-    # The view of each reason is checked against every news text that was sent, and is kept
-    # only when at least one checked item ties a news article to that reason.
-    everything = " ".join(f"{a.get('title') or ''} {a.get('summary') or ''}" for a in articles)
+    # The view of each reason is checked against every news text that was sent. A view that
+    # leans one way is kept only when a checked item ties a news article to that reason; with
+    # no such item the only view allowed is "the news do not speak to this reason".
+    everything = " ".join(_source_text(a) for a in articles)
     overview, done = [], set()
     for entry in (data or {}).get("overview", []) if isinstance(data, dict) else []:
         if not isinstance(entry, dict) or entry.get("reason_id") not in reason_ids or entry.get("lean") not in LEANS:
@@ -221,7 +243,10 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
         summary = " ".join(str(entry.get("summary") or "").split())[:MAX_VIEW]
         view = " ".join(str(entry.get("view") or "").split())[:MAX_VIEW]
         based_on = sum(1 for item in kept if item["reason_id"] == entry["reason_id"])
-        if not summary or not view or based_on == 0:
+        if not summary or not view:
+            continue
+        if based_on == 0 and entry["lean"] != "unclear":
+            drop(NO_BACKING)
             continue
         problem = problem_in(f"{summary} {view}", everything)
         if problem:
@@ -230,8 +255,22 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
         done.add(entry["reason_id"])
         overview.append({"reason_id": entry["reason_id"], "lean": entry["lean"], "lean_label": LEANS[entry["lean"]],
                          "summary": summary, "view": view, "based_on": based_on})
+    # What the news as a whole are about, and what they raise that the person did not record.
+    raw = data.get("brief") if isinstance(data, dict) and isinstance(data.get("brief"), dict) else {}
+    brief = {}
+    for key in ("summary", "not_recorded"):
+        text = " ".join(str(raw.get(key) or "").split())[:MAX_VIEW]
+        if not text:
+            continue
+        problem = problem_in(text, everything)
+        if problem:
+            drop(problem)
+        else:
+            brief[key] = text
+    related = {item["article_id"] for item in kept}
     return {"connected": True, "state": "called", "model": getattr(model, "name", "model"), "items": kept,
-            "overview": overview, "dropped": dropped,
+            "overview": overview, "brief": brief, "dropped": dropped,
+            "counts": {"related": len(related), "unrelated": len(unrelated - related)},
             "read": {"articles": len(articles), "reasons": len(reasons)}, "usage": usage or {}}
 
 

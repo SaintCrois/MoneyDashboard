@@ -123,9 +123,9 @@ export function StockPage({ ticker, level, onLevel }: Props) {
 
   return (
     <>
-      <a className="back" href="#/holdings">
+      <a className="back" href="#/notes">
         <ArrowLeft aria-hidden size={16} />
-        หุ้นที่ฉันถือ
+        ภาพรวมหุ้นที่จดไว้
       </a>
 
       {state.status === "loading" && (

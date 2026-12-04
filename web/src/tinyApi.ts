@@ -100,6 +100,10 @@ export interface AiOverview {
 export interface AiRead {
   connected: boolean;
   overview?: AiOverview[];
+  /** What the news as a whole are about, and what they raise that the person did not record. After the checks. */
+  brief?: { summary?: string; not_recorded?: string };
+  /** How many of the news items the model tied to a recorded reason, and how many it said are not about any. */
+  counts?: { related: number; unrelated: number };
   /** What happened at the AI step of this check. "called" and "stored" are the two cases where a model's reading is shown. */
   state?: "off" | "nothing_to_read" | "locked" | "stored" | "called" | "limit" | "failed";
   model?: string;
@@ -156,6 +160,7 @@ export interface CheckResult {
   data_mode: "mock" | "real";
   rule: { type: string; threshold_pct: number; change_pct: number; hit: boolean };
   reasons: CheckedReason[];
+  triggers?: Trigger[];
   summary: { move: string; reasons: string; note: string };
   evidence: {
     relevance: { news: NewsRef[]; count: number; meaning: string };
@@ -257,6 +262,7 @@ export interface OverviewHolding {
   hit: boolean;
   /** The first day the stock was down by the user's level or more, or null when it never was. */
   crossed_on: string | null;
+  triggers?: Trigger[];
   bars: CompareBar[];
   gaps: CompareGap[];
   reasons: { id: string; text: string; kind: string; status: ReasonStatus; status_label: string }[];
@@ -282,13 +288,36 @@ export interface NotedReason {
 }
 
 /** One recorded purchase. Kept in this browser only. */
+/** What the user asked Tiny to come back on, besides the fall in price they always set. */
+export interface NoteAlerts {
+  rise_pct?: number | null;
+  /** A figure behind a recorded reason changed. */
+  evidence?: boolean;
+  /** News about a recorded reason appeared. */
+  news?: boolean;
+  every_months?: number | null;
+  /** The user's own words. Kept and shown; nothing watches for it. */
+  typed?: string | null;
+}
+
+/** One signal the user set, and whether it has happened by the day of the check. */
+export interface Trigger {
+  key: "drop" | "rise" | "evidence" | "news" | "time" | "typed";
+  label: string;
+  state: "fired" | "waiting" | "uncheckable";
+  when: string | null;
+  detail: string;
+}
+
 export interface Note {
   id: string;
   ticker: string;
   name: string;
   bought_on: string;
   reasons: NotedReason[];
+  /** Call back when the price is down this many percent since the purchase. */
   threshold: number;
+  alerts?: NoteAlerts;
   created_at: string;
   /** Seconds from choosing the stock to saving, for the user test. */
   seconds: number;
@@ -350,7 +379,7 @@ export const tinyApi = {
    * team's code they typed for this one request. Without it the check runs on code alone.
    */
   check: (
-    note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold">,
+    note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold" | "alerts">,
     asOf: string,
     outlets: string[] | null = null,
     aiCode?: string,
@@ -362,10 +391,11 @@ export const tinyApi = {
       reason_ids: note.reasons.map((r) => r.id),
       drop_threshold_pct: note.threshold,
       outlets,
+      ...(note.alerts ? { alerts: note.alerts } : {}),
       ...(aiCode === undefined ? {} : { ai_code: aiCode }),
     }).then((r) => json<CheckResult>(r)),
   /** Every recorded purchase side by side. Code only: this never asks for the AI reading. */
-  overview: (notes: Pick<Note, "id" | "ticker" | "bought_on" | "reasons" | "threshold">[], outlets: string[] | null = null) =>
+  overview: (notes: Pick<Note, "id" | "ticker" | "bought_on" | "reasons" | "threshold" | "alerts">[], outlets: string[] | null = null) =>
     post("/api/tiny/overview", {
       holdings: notes.slice(0, 30).map((note) => ({
         id: note.id,
@@ -373,6 +403,7 @@ export const tinyApi = {
         bought_on: note.bought_on,
         threshold: note.threshold,
         reason_ids: note.reasons.map((r) => r.id),
+        ...(note.alerts ? { alerts: note.alerts } : {}),
       })),
       outlets,
     }).then((r) => json<Overview>(r)),
