@@ -8,8 +8,10 @@ What the check returns follows the three levels a round-one judge asked for:
   1. relevance: news that names the company
   2. potential business impact: how that kind of news can affect the business,
      always with the assumption it rests on
-  3. observed market evidence: what the price really did, split into the
-     market's part and the company's own part
+  3. observed market evidence: what the price really did, next to what the
+     market and the same-sector stocks did over the same days. This is a
+     comparison. It shows whether the stock moved with the others or apart
+     from them; it cannot say why.
 
 Rules
 -----
@@ -200,29 +202,54 @@ def _check_business(reason_id: str, company: dict, articles: list) -> dict:
             if hits else "ยังไม่พบข่าวเรื่องนี้ตั้งแต่วันที่ซื้อ"}
 
 
-def _move_parts(split) -> dict:
-    """The stock's move as parts that add up to it: market, same-sector peers when known, and the company."""
+def _moved(pct: float) -> str:
+    return f"{'ลง' if pct < 0 else 'ขึ้น'} {abs(pct):.1f}%"
+
+
+def _versus(stock: float, other: float) -> str:
+    """How the stock's move compares with another's, in percentage points ("จุด")."""
+    gap = stock - other
+    if abs(gap) < 0.05:
+        return "ขยับเท่ากัน"
+    if stock < 0 and other < 0:
+        return f"ลง{'มาก' if gap < 0 else 'น้อย'}กว่า {abs(gap):.1f} จุด"
+    if stock > 0 and other > 0:
+        return f"ขึ้น{'มาก' if gap > 0 else 'น้อย'}กว่า {abs(gap):.1f} จุด"
+    return f"{'ต่ำ' if gap < 0 else 'สูง'}กว่า {abs(gap):.1f} จุด"          # one rose while the other fell
+
+
+COMPARE_CAUTION = ("นี่คือการเทียบ ไม่ใช่คำอธิบายสาเหตุ บอกได้ว่าหุ้นขยับไปพร้อมกับตลาดและกลุ่ม หรือขยับต่างออกไป "
+                   "แต่บอกไม่ได้ว่าเพราะอะไร ส่วนต่างอาจมาจากเรื่องของบริษัทเอง "
+                   "หรือเพราะหุ้นตัวนี้ปกติขยับแรงกว่าตลาดอยู่แล้ว")
+
+
+def _compare(split) -> dict:
+    """The stock's move next to the market's and its same-sector peers', over the same days.
+
+    Earlier versions showed the difference as "the company's own part" of the move, in a
+    list that added up to the total. The sum is exact only because each line is defined as
+    a difference from the one before it; it proves nothing about causes, and it reads as
+    if it did. So the three moves are now shown side by side, with the gaps in points.
+    """
     stock, market = split.stock_return * 100, split.market_return * 100
-    if split.group_return is None:
-        parts = [{"key": "market", "label": "ทั้งตลาด", "pct": market},
-                 {"key": "company", "label": "ตัวบริษัทเอง", "pct": split.own_return * 100}]
-        explain = (f"หุ้นขยับ {stock:+.1f}% ในช่วงนี้ แบ่งเป็นส่วนที่ขยับตามตลาด {market:+.1f}% "
-                   f"และส่วนของบริษัทเอง {split.own_return * 100:+.1f}% สองส่วนนี้รวมกันเท่ากับที่หุ้นขยับ")
-        how = "ส่วนของตลาดคือผลตอบแทนของตลาดในช่วงเดียวกัน ส่วนของบริษัทเองคือผลตอบแทนของหุ้นลบด้วยส่วนของตลาด"
-        return {"parts": parts, "explain": explain, "how_calculated": how, "group": None}
-    group, company = split.group_return * 100, split.company_return * 100
-    parts = [{"key": "market", "label": "ทั้งตลาด", "pct": market},
-             {"key": "group", "label": f"หุ้นกลุ่ม{split.sector_name}", "pct": group},
-             {"key": "company", "label": "ตัวบริษัทเอง", "pct": company}]
-    explain = (f"หุ้นขยับ {stock:+.1f}% ในช่วงนี้ แบ่งเป็นส่วนที่ขยับตามตลาด {market:+.1f}% "
-               f"ส่วนที่หุ้นกลุ่ม{split.sector_name}ขยับต่างจากตลาด {group:+.1f}% "
-               f"และส่วนของบริษัทเอง {company:+.1f}% สามส่วนนี้รวมกันเท่ากับที่หุ้นขยับ")
-    how = ("ส่วนของตลาดคือผลตอบแทนของตลาดในช่วงเดียวกัน ส่วนของกลุ่มคือผลตอบแทนของหุ้นตัวอื่นในกลุ่มเดียวกัน"
-           "ลบด้วยส่วนของตลาด ส่วนของบริษัทเองคือผลตอบแทนของหุ้นลบด้วยผลตอบแทนของหุ้นตัวอื่นในกลุ่ม")
-    return {"parts": parts, "explain": explain, "how_calculated": how,
-            "group": {"code": split.sector_code, "name": split.sector_name, "peers": list(split.peers),
-                      "peers_pct": split.peers_return * 100,
-                      "method": "หุ้นตัวอื่นในกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด ไม่นับหุ้นตัวที่กำลังเช็ก ไม่ใช่ดัชนีหมวดของ SET"}}
+    bars = [{"key": "stock", "label": split.symbol, "pct": stock}]
+    gaps, group = [], None
+    if split.peers_return is not None:
+        peers = split.peers_return * 100
+        bars.append({"key": "peers", "label": f"หุ้นกลุ่ม{split.sector_name}ตัวอื่น {len(split.peers)} ตัว", "pct": peers})
+        gaps.append({"key": "peers", "label": f"เทียบกับหุ้นกลุ่ม{split.sector_name}", "points": stock - peers,
+                     "text": _versus(stock, peers)})
+        group = {"code": split.sector_code, "name": split.sector_name, "peers": list(split.peers), "peers_pct": peers,
+                 "method": "หุ้นตัวอื่นในกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด ไม่นับหุ้นตัวที่กำลังเช็ก ไม่ใช่ดัชนีหมวดของ SET"}
+    bars.append({"key": "market", "label": f"ตลาด (หุ้น {split.stocks_in_market_proxy} ตัวในไฟล์ราคา)", "pct": market})
+    gaps.append({"key": "market", "label": "เทียบกับตลาด", "points": stock - market, "text": _versus(stock, market)})
+    others = " ".join(f"{bar['label']} {_moved(bar['pct'])}" for bar in bars[1:])
+    explain = (f"ในช่วงเดียวกัน {split.symbol} {_moved(stock)} {others} "
+               + " และ".join(f"{gap['label']} {split.symbol} {gap['text']}" for gap in gaps))
+    how = ("ทุกตัวคิดจากราคาปิดที่ปรับแล้ว เทียบวันแรกกับวันสุดท้ายของช่วง ตลาดคือค่าเฉลี่ยของหุ้นทุกตัวในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด "
+           + ("กลุ่มคือค่าเฉลี่ยแบบเดียวกันของหุ้นตัวอื่นในหมวดเดียวกัน ไม่นับหุ้นตัวที่เช็ก " if group else "")
+           + "คำว่าจุดหมายถึงผลต่างของเปอร์เซ็นต์ เช่น ลง 30% เทียบกับลง 12% ต่างกัน 18 จุด")
+    return {"bars": bars, "gaps": gaps, "explain": explain, "caution": COMPARE_CAUTION, "how_calculated": how, "group": group}
 
 
 def _reasons_line(reasons: list) -> str:
@@ -235,17 +262,14 @@ def _reasons_line(reasons: list) -> str:
 
 
 def _summary(split, reasons: list) -> dict:
-    """Two plain sentences for the top of the card: where the move came from, and how the
-    recorded reasons stand against the data. They describe; they never say what to do."""
-    parts = _move_parts(split)["parts"]
+    """Two plain sentences for the top of the card: how the stock moved next to the others,
+    and how the recorded reasons stand against the data. They describe; they never say why
+    the price moved or what to do."""
+    compared = _compare(split)
     stock = split.stock_return * 100
-    same_way = [p for p in parts if (p["pct"] < 0) == (stock < 0)] or parts
-    biggest = max(same_way, key=lambda p: abs(p["pct"]))
-    # "Company" is what is left after the market and the peers, not a proven cause. Say so.
-    what = {"market": "ส่วนที่ขยับตามตลาด", "group": f"ส่วนที่{biggest['label']}ขยับต่างจากตลาด",
-            "company": "ส่วนที่ไม่ได้ขยับตามตลาดหรือกลุ่ม ซึ่งเป็นของตัวหุ้นเอง"}[biggest["key"]]
-    move = (f"ราคา{'ลง' if stock < 0 else 'ขึ้น'} {abs(stock):.1f}% "
-            f"ส่วนที่ใหญ่ที่สุดคือ{what} {biggest['pct']:+.1f}%")
+    others = " ".join(f"{bar['label']} {_moved(bar['pct'])}" for bar in compared["bars"][1:])
+    nearest = compared["gaps"][0]                    # the same-sector peers when known, otherwise the market
+    move = f"ราคา{_moved(stock)} ในช่วงเดียวกัน {others} {nearest['label']} {split.symbol} {nearest['text']}"
     return {"move": move, "reasons": _reasons_line(reasons),
             "note": "นี่คือตัวเลขจากข้อมูล ยังไม่ใช่ข้อสรุปว่าราคาลงเพราะอะไร และไทนี่ไม่บอกว่าควรทำอะไรต่อ"}
 
@@ -264,13 +288,12 @@ def _trace(split, mode: str, days_with_price: int, pool: int, window: int, named
         {"step": 1, "name": "อ่านราคา", "by": "code", "source": source,
          "input": f"วันซื้อขายตั้งแต่ {split.start.isoformat()} ถึง {split.end.isoformat()}",
          "output": f"มีราคา {days_with_price} วัน"},
-        {"step": 2, "name": "คิดว่าหุ้นขยับเท่าไร แล้วแยกเป็นส่วนของตลาด กลุ่ม และบริษัท", "by": "code",
+        {"step": 2, "name": "คิดว่าหุ้นขยับเท่าไร แล้วเทียบกับตลาดและหุ้นกลุ่มเดียวกัน", "by": "code",
          "source": source + (" และรายชื่อหุ้นในหมวดจากเว็บ SET" if split.group_return is not None else ""),
          "input": (f"ราคาปิดที่ปรับแล้วของหุ้น ของหุ้น {split.stocks_in_market_proxy} ตัวที่ใช้แทนตลาด"
                    + (f" และของหุ้นกลุ่มเดียวกัน {len(split.peers)} ตัว ({' '.join(split.peers)})"
                       if split.group_return is not None else "")),
-         "output": " ".join(f"{part['label']} {part['pct']:+.1f}%" for part in _move_parts(split)["parts"])
-                   + f" รวม {split.stock_return * 100:+.1f}%"},
+         "output": " ".join(f"{bar['label']} {bar['pct']:+.1f}%" for bar in _compare(split)["bars"])},
         {"step": 3, "name": "เทียบกับระดับที่ผู้ใช้ตั้งไว้", "by": "code", "source": "สิ่งที่ผู้ใช้จดไว้",
          "input": f"ผู้ใช้ตั้งไว้ว่าลงเกิน {drop_threshold_pct:g}%",
          "output": "ถึงระดับที่ตั้งไว้" if split.stock_return * 100 <= -abs(drop_threshold_pct) else "ยังไม่ถึงระดับที่ตั้งไว้"},
@@ -352,11 +375,10 @@ def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, 
             "market": {
                 "stock_pct": split.stock_return * 100,
                 "market_pct": split.market_return * 100,
-                "own_pct": split.own_return * 100,
                 "stocks_in_market_proxy": split.stocks_in_market_proxy,
                 "method": split.market_method,
-                # The parts are shares of one move, not separate index moves.
-                **_move_parts(split),
+                # Three moves over the same days, side by side. A comparison, not a split into causes.
+                **_compare(split),
             },
         },
         "trace": _trace(split, data_mode(path), len(load_prices(ticker, split.start, split.end, path)),
@@ -365,8 +387,9 @@ def check_thesis(company: dict, bought_on: date, as_of: date, reason_ids: list, 
                         sorted({a.get("source") for a in window if a.get("source")}), chosen_outlets),
         "limits": [
             "ตัวเลขตลาดคิดจากหุ้นในไฟล์ราคา ไม่ใช่ดัชนี SET",
-            ("ส่วนของกลุ่มคิดจากหุ้นกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ไม่ใช่ดัชนีหมวดของ SET และรายชื่อกลุ่มเป็นของวันที่ 3 ธ.ค. 2569"
-             if split.group_return is not None else "ยังไม่ได้แยกส่วนของกลุ่มอุตสาหกรรมสำหรับหุ้นตัวนี้"),
+            ("ตัวเลขของกลุ่มคิดจากหุ้นกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ไม่ใช่ดัชนีหมวดของ SET และรายชื่อกลุ่มเป็นของวันที่ 3 ธ.ค. 2569"
+             if split.group_return is not None else "ยังไม่มีรายชื่อหุ้นกลุ่มเดียวกันให้เทียบสำหรับหุ้นตัวนี้"),
+            "การเทียบกับตลาดและกลุ่มบอกไม่ได้ว่าราคาขยับเพราะอะไร และยังไม่ได้ปรับตามว่าหุ้นตัวนี้ปกติขยับแรงหรือเบากว่าตลาด",
             KEYWORD_LIMIT,
         ],
         "disclaimer": DISCLAIMER,
@@ -387,14 +410,31 @@ def apply_ai(result: dict, ai: dict) -> dict:
     step = next(s for s in result["trace"] if s["by"] == "ai")
     read = ai.get("read", {})
     step["source"] = f"โมเดล {ai.get('model')}"
+    if ai.get("state") == "nothing_to_read":
+        # No news was tied to the company in this period, so there was nothing to send.
+        step["input"] = f"ข่าวที่จับคู่กับบริษัทได้ {read.get('articles', 0)} ชิ้น"
+        step["output"] = "ไม่มีข่าวให้อ่าน จึงไม่ได้เรียก AI ในการเช็กครั้งนี้"
+        return result
     step["input"] = (f"ข่าว {read.get('articles', 0)} ชิ้น กับเหตุผล {read.get('reasons', 0)} ข้อ "
                      "ส่งให้ AI เฉพาะข้อความข่าวกับเหตุผล ไม่ส่งราคา")
+    if ai.get("locked"):
+        # No session, so nothing was sent to the model and nothing was spent.
+        step["input"] = f"ข่าว {read.get('articles', 0)} ชิ้น กับเหตุผล {read.get('reasons', 0)} ข้อ รออยู่ ยังไม่ได้ส่งให้ AI"
+        step["output"] = ai.get("note") or "รอการเข้าสู่ระบบ"
+        return result
     if ai.get("error"):
         step["output"] = ai["error"]
     else:
         dropped = ai.get("dropped", {})
         cut = f" ตัดออก {sum(dropped.values())} ข้อ ({', '.join(dropped)})" if dropped else ""
-        step["output"] = f"ได้ข้อความที่ผ่านการตรวจ {len(ai.get('items', []))} ข้อ{cut}"
+        step["output"] = (f"ได้ข้อความที่ผ่านการตรวจ {len(ai.get('items', []))} ข้อ "
+                          f"และความเห็นรายเหตุผล {len(ai.get('overview', []))} ข้อ{cut}")
+        if ai.get("stored"):
+            step["output"] += f" เป็นผลที่ AI อ่านไว้แล้วเมื่อ {ai.get('read_on')} ครั้งนี้ไม่ได้เรียกโมเดลใหม่"
+        elif ai.get("state") == "called":
+            used = ai.get("usage") or {}
+            step["output"] = (f"เรียก AI หนึ่งครั้ง ส่งเข้า {used.get('input_tokens') or 0} โทเคน ได้คำตอบ "
+                              f"{used.get('output_tokens') or 0} โทเคน " + step["output"])
     # A reason the keyword search found nothing for, but the model tied a news item to,
     # now has something to read. Reasons checked on figures keep the status the code gave them.
     read_for = {item.get("reason_id") for item in ai.get("items", [])}

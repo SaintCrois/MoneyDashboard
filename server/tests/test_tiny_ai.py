@@ -105,3 +105,79 @@ def test_no_key_means_no_model(monkeypatch):
     assert gemini_from_env() is None                      # the model id must be set too
     monkeypatch.setenv("GEMINI_MODEL", "some-model")
     assert gemini_from_env().name == "some-model"
+
+
+def test_advice_in_other_wordings_is_caught_but_business_news_is_not():
+    from app.services.tiny_ai import gives_advice
+    for sentence in ["ควรจะขาย", "ไม่ควรถือต่อ", "แนะนำเข้าซื้อ", "ซื้อเพิ่มได้", "You should buy now"]:
+        assert gives_advice(sentence), sentence
+    for sentence in ["ยอดขายลดลงจากปีก่อน", "บริษัทเข้าซื้อกิจการในต่างประเทศ", "ผู้ถือหุ้นอนุมัติงบ", "น่าจะขายสินค้าได้มากขึ้น"]:
+        assert not gives_advice(sentence), sentence
+
+
+def test_model_calls_are_capped_per_minute(monkeypatch):
+    from app.services import tiny_ai
+    monkeypatch.setenv(tiny_ai.CALLS_PER_MINUTE_ENV, "2")
+    tiny_ai._recent_calls.clear()
+    assert tiny_ai._take_call_slot(now=100.0) and tiny_ai._take_call_slot(now=101.0)
+    assert not tiny_ai._take_call_slot(now=102.0)
+    assert tiny_ai._take_call_slot(now=161.0)      # the first call is now more than a minute old
+    tiny_ai._recent_calls.clear()
+
+
+def test_schema_types_are_spelled_the_way_gemini_documents():
+    from app.services.tiny_ai import READ_SCHEMA, _gemini_schema
+    sent = _gemini_schema(READ_SCHEMA)
+    assert sent["type"] == "OBJECT" and sent["properties"]["items"]["type"] == "ARRAY"
+    assert sent["properties"]["items"]["items"]["properties"]["relation"]["enum"] == list(READ_SCHEMA["properties"]["items"]["items"]["properties"]["relation"]["enum"])
+    assert READ_SCHEMA["type"] == "object"          # the shared schema is left as it was
+
+
+def test_a_sentence_with_letters_from_another_script_is_dropped():
+    items = [{"article_id": 1, "reason_id": "business:tourism", "relation": "unclear", "why": "ข่าวพูดถึงช่องแคบฮอร์มุز ซึ่งยังไม่พอตัดสิน"},
+             {"article_id": 2, "reason_id": "dividend", "relation": "supports", "why": "ข่าวบอกว่าคงเงินปันผล 0.79 บาทต่อหุ้น (THB) ราคา £2"}]
+    reading = read_news(REASONS, ARTICLES + [], _model(items))
+    kept = [item["article_id"] for item in reading["items"]]
+    assert 1 not in kept and "มีตัวอักษรที่ไม่ใช่ไทยหรืออังกฤษปนอยู่" in reading["dropped"]
+
+
+def _model_with_overview(items, overview):
+    def call(system, user, schema):
+        return {"items": items, "overview": overview}, {"input_tokens": 100, "output_tokens": 50}
+    call.name = "stand-in"
+    return call
+
+
+GOOD_ITEM = {"article_id": 1, "reason_id": "business:tourism", "relation": "contradicts", "why": "ข่าวบอกว่าผู้โดยสารลดลง 12%"}
+
+
+def test_the_view_of_a_reason_is_kept_with_its_summary_and_lean():
+    overview = [{"reason_id": "business:tourism", "lean": "contradicts", "summary": "ข่าวรายงานว่าผู้โดยสารของ 6 สนามบินลดลง 12%",
+                 "view": "ธุรกิจการเดินทางช่วงนี้ยังไม่ฟื้นตามที่จดไว้ แต่มีข่าวเพียงชิ้นเดียว ยังไม่พอให้มั่นใจ"}]
+    reading = read_news(REASONS, ARTICLES, _model_with_overview([GOOD_ITEM], overview))
+    assert reading["overview"] == [{**overview[0], "lean_label": "ข่าวโดยรวมขัดกับเหตุผล", "based_on": 1}]
+
+
+def test_a_view_is_dropped_when_it_forecasts_the_price_gives_advice_or_invents_a_number():
+    def view(text):
+        return [{"reason_id": "business:tourism", "lean": "contradicts", "summary": "ข่าวรายงานว่าผู้โดยสารลดลง", "view": text}]
+    for text, why in [("ราคาหุ้นน่าจะลงต่อในไตรมาสหน้า", "มีการคาดการณ์ราคาหุ้น"),
+                      ("ธุรกิจอ่อนลง จึงควรขายออกไปก่อน", "มีคำแนะนำให้ซื้อ ขาย หรือถือ"),
+                      ("ผู้โดยสารจะลดลงอีก 30% ในปีหน้า", "มีตัวเลขที่ไม่ได้อยู่ในข่าว")]:
+        reading = read_news(REASONS, ARTICLES, _model_with_overview([GOOD_ITEM], view(text)))
+        assert reading["overview"] == [] and why in reading["dropped"], text
+
+
+def test_a_view_with_no_checked_news_behind_it_is_not_shown():
+    overview = [{"reason_id": "dividend", "lean": "supports", "summary": "ข่าวพูดถึงเงินปันผล", "view": "ปันผลยังเป็นไปตามที่จดไว้"}]
+    reading = read_news(REASONS, ARTICLES, _model_with_overview([GOOD_ITEM], overview))     # no item ties news to "dividend"
+    assert reading["overview"] == []
+
+
+def test_talk_about_the_business_is_not_mistaken_for_a_price_forecast():
+    from app.services.tiny_ai import forecasts_price
+    for text in ["ความต้องการน้ำมันน่าจะเพิ่มขึ้นตามข่าว", "ราคาน้ำมันดิบลดลงในเดือนนี้", "ผู้ถือหุ้นจะประชุมเดือนหน้า",
+                 "ราคาน้ำมันมีแนวโน้มสูงขึ้นจากความตึงเครียด", "ราคาพลังงานน่าจะปรับตัวขึ้นตามอุปทานที่ตึง", "ผู้ถือหุ้นอาจได้ปันผลลดลง"]:
+        assert not forecasts_price(text), text
+    for text in ["ราคาหุ้นน่าจะฟื้นตัว", "หุ้นตัวนี้มีแนวโน้มลงต่อ", "เป้าราคาอยู่ที่ 60 บาท", "target price 60"]:
+        assert forecasts_price(text), text

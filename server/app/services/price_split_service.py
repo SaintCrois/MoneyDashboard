@@ -321,3 +321,68 @@ def split_move(symbol: str, start: date, end: date, path: Optional[str] = None) 
     peer_return, peers, code, name = group
     return MoveSplit(**base, sector_code=code, sector_name=name, peers=peers, peers_return=peer_return,
                      group_return=peer_return - market_return, company_return=stock_return - peer_return)
+
+
+def _weighted(prices: dict, members, first_day: date, day: date, skip: str = "") -> Optional[float]:
+    """Market-value-weighted return from first_day to day of the given stocks that traded on both days."""
+    weighted = total = 0.0
+    for symbol in members:
+        if symbol == skip:
+            continue
+        by_day = prices.get(symbol)
+        if not by_day:
+            continue
+        start, now = by_day.get(first_day), by_day.get(day)
+        if start is None or now is None or start.market_cap <= 0:
+            continue
+        weighted += (now.adj_close / start.adj_close - 1) * start.market_cap
+        total += start.market_cap
+    return weighted / total if total > 0 else None
+
+
+@lru_cache(maxsize=4)
+def _by_day(path: str, modified: float) -> dict:
+    """symbol -> {day -> row}, for looking one day up without scanning."""
+    return {symbol: {row.day: row for row in rows} for symbol, rows in _read_file(path, modified).items()}
+
+
+def return_series(symbol: str, start: date, end: date, path: Optional[str] = None, points: int = 48) -> dict:
+    """How the stock, its same-sector peers and the market moved since ``start``, at up to ``points`` days.
+
+    Every value is a return since the first day, in percent: the shape of the move, not a price.
+    The last point is taken from ``split_move`` so the chart ends on the same figures as the comparison.
+    """
+    symbol = symbol.strip().upper()
+    split = split_move(symbol, start, end, path)
+    resolved = _resolve_path(path)
+    prices = _by_day(resolved, os.path.getmtime(resolved))
+    rows = load_prices(symbol, split.start, split.end, path)
+    step = max(1, len(rows) // points)
+    picked = rows[::step]
+    if picked[-1].day != rows[-1].day:
+        picked.append(rows[-1])
+    sector = sector_of(symbol)
+    members = sector[2] if sector and split.peers_return is not None else []
+    first = rows[0]
+    days, stock, market, peers = [], [], [], []
+    for row in picked:
+        days.append(row.day.isoformat())
+        stock.append((row.adj_close / first.adj_close - 1) * 100)
+        whole = _weighted(prices, prices.keys(), first.day, row.day)
+        market.append(None if whole is None else whole * 100)
+        if members:
+            group = _weighted(prices, members, first.day, row.day, skip=symbol)
+            peers.append(None if group is None else group * 100)
+    stock[-1], market[-1] = split.stock_return * 100, split.market_return * 100
+    if members:
+        peers[-1] = split.peers_return * 100
+    return {"days": days, "stock": stock, "market": market, "peers": peers if members else None}
+
+
+def first_day_at_or_below(symbol: str, start: date, end: date, drop_pct: float, path: Optional[str] = None) -> Optional[date]:
+    """The first trading day on which the stock was down by ``drop_pct`` percent or more since ``start``."""
+    rows = load_prices(symbol.strip().upper(), start, end, path)
+    if not rows:
+        return None
+    floor = rows[0].adj_close * (1 - abs(drop_pct) / 100)
+    return next((row.day for row in rows[1:] if row.adj_close <= floor), None)

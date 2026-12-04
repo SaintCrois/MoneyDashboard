@@ -4,29 +4,39 @@ Nothing is stored on the server. The web app keeps each user's recorded reasons
 in their own browser and sends them here only to be checked.
 """
 
-from datetime import date, datetime, time, timedelta
+import logging
+from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import urlparse
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from app.api.insights import _article_dict, _companies
 from app.models.news_article import NewsArticle
 from app.database import get_db
-from app.services.price_split_service import data_mode, price_inventory, sector_inventory, worst_window
+from app.services.catalog import article_dict as _article_dict, list_companies as _companies
+from app.services.price_split_service import (data_mode, first_day_at_or_below, price_inventory, return_series,
+                                              sector_inventory, worst_window)
 from app.services.keyword_insight import rank_news
 from app.services.news_import import RowProblem, import_rows, parse_csv
 from app.services.news_service import ingest_articles
 from app.services.news_sources import get_configured_sources
-from app.services.tiny_ai import MAX_ARTICLES, gemini_from_env, match_reason, read_news
+from app.services import tiny_access
+from app.services.tiny_ai import MAX_ARTICLES, gemini_from_env
+from app.services.tiny_reader import match_for_user, read_for_check, usage_today
 from app.services.tiny_service import PriceDataUnavailable, apply_ai, check_thesis, reason_options
-from app.services.tiny_sources import (FeedProblem, add_custom, custom_sources, editable, preview, remove_custom,
-                                       site_of)
+from app.services.tiny_sources import (FeedProblem, add_custom, check_address, custom_sources, editable, preview,
+                                       remove_custom, site_of)
+from app.team_mode import BANGKOK, require_team_mode, thai_today
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# A typed reason is "typed:" plus at most 200 characters; every other id is short.
+ReasonId = Annotated[str, StringConstraints(min_length=1, max_length=220)]
+OutletName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
 
 
 class ThesisCheckRequest(BaseModel):
@@ -34,10 +44,13 @@ class ThesisCheckRequest(BaseModel):
     bought_on: date
     as_of: Optional[date] = None
     # Ids from /tiny/reasons, or "typed:<text>" for a reason the user wrote themselves.
-    reason_ids: list[str] = Field(default_factory=list, max_length=6)
+    reason_ids: list[ReasonId] = Field(default_factory=list, max_length=6)
     drop_threshold_pct: float = Field(15, gt=0, le=90)
     # Outlets whose news this check may use. None means every outlet. The choice is the visitor's own.
-    outlets: Optional[list[str]] = Field(default=None, max_length=80)
+    outlets: Optional[list[OutletName]] = Field(default=None, max_length=80)
+    # Present only when the person asks for the AI reading of this check: the team's access
+    # code, typed for this one request. Absent means the check runs on code alone.
+    ai_code: Optional[str] = Field(default=None, max_length=200)
 
 
 class FeedAddress(BaseModel):
@@ -61,8 +74,12 @@ class NewsCsv(BaseModel):
     csv: str = Field(..., min_length=10, max_length=600_000)
 
 
+class AccessCode(BaseModel):
+    code: str = Field(..., min_length=1, max_length=200)
+
+
 class PullRequest(BaseModel):
-    names: list[str] = Field(default_factory=list, max_length=80)
+    names: list[OutletName] = Field(default_factory=list, max_length=80)
 
 
 def _company(db: Session, ticker: str) -> dict:
@@ -72,19 +89,28 @@ def _company(db: Session, ticker: str) -> dict:
     return company
 
 
+def _thai_time(moment: datetime) -> datetime:
+    """The same moment on the Thai clock. A stored time without a zone is taken as UTC."""
+    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).astimezone(BANGKOK)
+
+
 def _window_articles(db: Session, start: date, end: date, outlets: Optional[list] = None) -> list:
-    """Every article published between two days, from the chosen outlets when a choice was made."""
+    """Every article published between two Thai calendar days, from the chosen outlets when a choice was made.
+
+    Prices are per Thai trading day, so the news days are Thai days too: an article
+    published at 02:00 in Bangkok belongs to that day, not to the day before (its UTC date).
+    """
     query = db.query(NewsArticle)
     if outlets is not None:
         query = query.filter(NewsArticle.source.in_(outlets))
     rows = (
         query
-        .filter(NewsArticle.published_at >= datetime.combine(start, time.min))
-        .filter(NewsArticle.published_at < datetime.combine(end + timedelta(days=1), time.min))
+        .filter(NewsArticle.published_at >= datetime.combine(start, time.min, tzinfo=BANGKOK))
+        .filter(NewsArticle.published_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=BANGKOK))
         .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
         .all()
     )
-    return [_article_dict(a) for a in rows]
+    return [{**_article_dict(a), "published_at": _thai_time(a.published_at).isoformat()} for a in rows]
 
 
 def _news_inventory(db: Session) -> dict:
@@ -136,6 +162,7 @@ def demo(db: Session = Depends(get_db)):
     """Which data is in use, and for each demo stock its steepest fall in that data."""
     try:
         mode = data_mode()
+        prices = price_inventory()
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     companies = _companies(db)
@@ -156,6 +183,8 @@ def demo(db: Session = Depends(get_db)):
                                 "related": len(rank_news(company, articles, limit=len(articles) + 1, level="medium"))}})
     return {
         "data_mode": mode,
+        # First and last day with prices, so the page offers only dates that can be checked.
+        "price_days": {"first": prices["first_day"], "last": prices["last_day"]},
         "stocks": stocks,
         "how_picked": f"ช่วงที่หุ้นแต่ละตัวลงแรงที่สุดภายใน {DEMO_WINDOW_DAYS} วันทำการ ในข้อมูลราคาที่ใช้อยู่",
         "simulated": ["LINE", "บัญชี Trinity", "ผู้แนะนำการลงทุน"],
@@ -171,6 +200,7 @@ def pipeline(db: Session = Depends(get_db)):
         prices = price_inventory()
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    model = gemini_from_env()
     return {
         "sources": {
             "prices": prices,
@@ -178,9 +208,11 @@ def pipeline(db: Session = Depends(get_db)):
             "sectors": sector_inventory(),
             "companies": len(_companies(db)),
         },
-        "ai": ({"connected": True, "model": getattr(gemini_from_env(), "name", None),
-                "note": "AI อ่านเฉพาะข้อความข่าวกับเหตุผล ทุกคำตอบถูกตรวจก่อนแสดง ตัวเลขทั้งหมดมาจากโค้ด"}
-               if gemini_from_env() else
+        "ai": ({"connected": True, "model": getattr(model, "name", None),
+                "note": "AI อ่านเฉพาะข้อความข่าวกับเหตุผล ทุกคำตอบถูกตรวจก่อนแสดง ตัวเลขทั้งหมดมาจากโค้ด",
+                # Counts only: how much of the team's allowance today's checks used.
+                "code_required": tiny_access.code_required(), "usage_today": usage_today(db)}
+               if model else
                {"connected": False, "model": None, "note": "ยังไม่ได้ต่อ AI ตอนนี้ทุกผลมาจากการคำนวณของโค้ด"}),
         "storage": "สิ่งที่ผู้ใช้จดอยู่ในเบราว์เซอร์ของผู้ใช้ เซิร์ฟเวอร์รับมาเช็กแล้วไม่เก็บไว้",
     }
@@ -189,12 +221,6 @@ def pipeline(db: Session = Depends(get_db)):
 def _all_feeds(db: Session) -> list:
     """Feeds set in the code plus feeds added from the web page."""
     return list(get_configured_sources()) + custom_sources(db)
-
-
-def _must_be_editable() -> None:
-    if not editable():
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="เพิ่มแหล่งข่าวและสั่งดึงข่าวทำได้เฉพาะตอนรันในเครื่องของทีม")
 
 
 @router.get("/tiny/sources")
@@ -218,19 +244,17 @@ def list_sources(db: Session = Depends(get_db)):
     return {"editable": editable(), "sources": sources}
 
 
-@router.post("/tiny/sources/preview")
+@router.post("/tiny/sources/preview", dependencies=[Depends(require_team_mode)])
 def preview_source(body: FeedAddress):
     """Read a feed once and say what it holds. Nothing is saved."""
-    _must_be_editable()
     try:
         return preview(body.url)
     except FeedProblem as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
-@router.post("/tiny/sources", status_code=status.HTTP_201_CREATED)
+@router.post("/tiny/sources", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_team_mode)])
 def add_source(body: NewFeed, db: Session = Depends(get_db)):
-    _must_be_editable()
     try:
         found = add_custom(db, body.name, body.url, {feed.name for feed in get_configured_sources()})
     except FeedProblem as exc:
@@ -238,47 +262,82 @@ def add_source(body: NewFeed, db: Session = Depends(get_db)):
     return {"name": " ".join(body.name.split()), **found}
 
 
-@router.delete("/tiny/sources/{name}")
+@router.delete("/tiny/sources/{name}", dependencies=[Depends(require_team_mode)])
 def delete_source(name: str, db: Session = Depends(get_db)):
     """Remove a feed that was added from the web page. Its stored articles stay."""
-    _must_be_editable()
     if not remove_custom(db, name):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบแหล่งนี้ในรายการที่เพิ่มเอง")
     return {"removed": name}
 
 
-@router.post("/tiny/sources/pull")
+@router.post("/tiny/sources/pull", dependencies=[Depends(require_team_mode)])
 def pull_sources(body: PullRequest, db: Session = Depends(get_db)):
     """Pull the newest items from the chosen feeds now."""
-    _must_be_editable()
-    chosen = [feed for feed in _all_feeds(db) if feed.name in set(body.names)]
-    if not chosen:
+    wanted = set(body.names)
+    added_here = {source.name for source in custom_sources(db)}
+    chosen, refused = [], []
+    for feed in _all_feeds(db):
+        if feed.name not in wanted:
+            continue
+        if feed.name in added_here:
+            # An address typed on the page is checked again on every pull: what a
+            # host name points to can change after the day it was added.
+            try:
+                check_address(feed.url)
+            except FeedProblem as exc:
+                refused.append({"name": feed.name, "ingested": 0, "skipped": 0, "parsed": 0,
+                                "status": "Failed", "error": str(exc)})
+                continue
+        chosen.append(feed)
+    if not chosen and not refused:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="ยังไม่ได้เลือกแหล่งที่มีที่อยู่ให้ดึง")
-    stats = ingest_articles(db, sources=chosen)
+    stats = ingest_articles(db, sources=chosen) if chosen else {}
     return {"ingested": stats.get("ingested", 0), "skipped_duplicate": stats.get("skipped_duplicate", 0),
             "sources": [{"name": r.get("name"), "ingested": r.get("ingested", 0), "skipped": r.get("skipped", 0),
                          "parsed": r.get("parsed", 0), "status": r.get("final_status"), "error": r.get("error")}
-                        for r in stats.get("sources", [])]}
+                        for r in stats.get("sources", [])] + refused}
 
 
-@router.post("/tiny/news", status_code=status.HTTP_201_CREATED)
+@router.post("/tiny/news", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_team_mode)])
 def add_news(body: NewsRow, db: Session = Depends(get_db)):
     """Store one article a team member collected by hand."""
-    _must_be_editable()
     result = import_rows(db, [body.model_dump()])
     if result["errors"]:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=result["errors"][0]["problem"])
     return result
 
 
-@router.post("/tiny/news/import")
+@router.post("/tiny/news/import", dependencies=[Depends(require_team_mode)])
 def import_news(body: NewsCsv, db: Session = Depends(get_db)):
     """Store many hand-collected articles from CSV text with the columns published, source, title, url, summary."""
-    _must_be_editable()
     try:
         return import_rows(db, parse_csv(body.csv))
     except RowProblem as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+def _visitor(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return forwarded or (request.client.host if request.client else "unknown")
+
+
+def _may_use_model(code: Optional[str], request: Request) -> bool:
+    """True when this request asked for the AI reading and may have it. Refuses a wrong code out loud."""
+    try:
+        return tiny_access.asked_and_allowed(code, _visitor(request))
+    except tiny_access.TooManyWrong as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="ใส่รหัสผิดหลายครั้ง รอห้านาทีแล้วลองใหม่") from exc
+    except tiny_access.WrongCode as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="รหัสไม่ถูกต้อง") from exc
+
+
+@router.get("/tiny/session")
+def session():
+    """Whether the model is set up, and what asking for an AI reading takes on this server."""
+    return {"ai_connected": gemini_from_env() is not None,
+            "code_required": tiny_access.code_required(),
+            # False when a code is required but none is set: nobody can ask for AI here.
+            "can_ask": tiny_access.code_is_usable() or not tiny_access.code_required()}
 
 
 @router.get("/tiny/reasons/{ticker}")
@@ -289,45 +348,118 @@ def list_reasons(ticker: str, db: Session = Depends(get_db)):
 
 
 @router.post("/tiny/check")
-def check(request: ThesisCheckRequest, db: Session = Depends(get_db)):
+def check(body: ThesisCheckRequest, request: Request, db: Session = Depends(get_db)):
     """Check recorded reasons against price and news since the purchase date."""
-    company = _company(db, request.ticker)
-    as_of = request.as_of or date.today()
-    if as_of <= request.bought_on:
+    may_call = _may_use_model(body.ai_code, request)
+    company = _company(db, body.ticker)
+    as_of = body.as_of or thai_today()
+    if as_of <= body.bought_on:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail="as_of must be after bought_on")
     try:
-        articles = _window_articles(db, request.bought_on, as_of, request.outlets)
-        result = check_thesis(company, request.bought_on, as_of, request.reason_ids,
-                              request.drop_threshold_pct, articles,
+        articles = _window_articles(db, body.bought_on, as_of, body.outlets)
+        result = check_thesis(company, body.bought_on, as_of, body.reason_ids,
+                              body.drop_threshold_pct, articles,
                               total_articles=db.query(func.count(NewsArticle.id)).scalar(),
-                              chosen_outlets=None if request.outlets is None else len(request.outlets))
+                              chosen_outlets=None if body.outlets is None else len(body.outlets))
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     # The model reads only the news that the keyword matcher tied to this company, and only
-    # their text. Prices and every computed figure stay with the code above.
+    # their text. Prices and every computed figure stay with the code above. Whether a call
+    # is made at all (stored reading, session, daily allowance) is decided in tiny_reader.
     model = gemini_from_env()
     if model is None:
-        return apply_ai(result, {"connected": False})
+        return apply_ai(result, {"connected": False, "state": "off"})
     matched = [item["article"] for item in rank_news(company, articles, limit=MAX_ARTICLES, level="medium")]
     news = [{"id": a["id"], "title": a["title"], "summary": a.get("summary"), "source": a["source"], "url": a["url"],
              "published": a.get("published_at")} for a in matched]
-    reasons = [{"id": r["id"], "text": r["text"]} for r in result["reasons"]]
-    return apply_ai(result, read_news(reasons, news, model))
+    # An id this system does not know is not a reason the user recorded; the model never sees it.
+    reasons = [{"id": r["id"], "text": r["text"]} for r in result["reasons"] if r["kind"] != "unknown"]
+    return apply_ai(result, read_for_check(db, model, reasons, news, may_call, needs_code=tiny_access.code_required()))
+
+
+class Holding(BaseModel):
+    """One purchase the user recorded, as kept in their own browser."""
+    id: str = Field(..., min_length=1, max_length=80)
+    ticker: str = Field(..., min_length=1, max_length=20)
+    bought_on: date
+    threshold: float = Field(15, gt=0, le=90)
+    reason_ids: list[ReasonId] = Field(default_factory=list, max_length=6)
+
+
+class OverviewRequest(BaseModel):
+    holdings: list[Holding] = Field(default_factory=list, max_length=30)
+    outlets: Optional[list[OutletName]] = Field(default=None, max_length=80)
+
+
+@router.post("/tiny/overview")
+def overview(body: OverviewRequest, db: Session = Depends(get_db)):
+    """Every recorded purchase side by side, as of the last day with prices.
+
+    Code only: no model is called here. For each holding it returns the move since the
+    purchase next to the market and the same-sector stocks, the day the user's own level
+    was reached, the state of each recorded reason, and the news tied to the company.
+    """
+    try:
+        prices = price_inventory()
+    except PriceDataUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    as_of = date.fromisoformat(prices["last_day"])
+    companies = {c["ticker"].upper(): c for c in _companies(db)}
+    rows, feed = [], {}
+    for holding in body.holdings:
+        ticker = holding.ticker.upper()
+        base = {"id": holding.id, "ticker": ticker, "bought_on": holding.bought_on.isoformat(), "threshold": holding.threshold}
+        company = companies.get(ticker)
+        if company is None or as_of <= holding.bought_on:
+            rows.append({**base, "error": "ไม่รู้จักหุ้นตัวนี้" if company is None else "วันที่ซื้ออยู่หลังวันสุดท้ายที่มีราคา"})
+            continue
+        try:
+            articles = _window_articles(db, holding.bought_on, as_of, body.outlets)
+            checked = check_thesis(company, holding.bought_on, as_of, holding.reason_ids, holding.threshold, articles)
+            start, end = date.fromisoformat(checked["period"]["start"]), date.fromisoformat(checked["period"]["end"])
+            series = return_series(ticker, start, end)
+            crossed = first_day_at_or_below(ticker, start, end, holding.threshold)
+        except PriceDataUnavailable:
+            rows.append({**base, "error": "ไม่มีราคาของช่วงนี้"})
+            continue
+        related = rank_news(company, articles, limit=len(articles) + 1, level="medium")
+        latest = [{"id": a["id"], "title": a["title"], "source": a["source"], "url": a["url"],
+                   "published": (a.get("published_at") or "")[:10]} for a in (item["article"] for item in related[:4])]
+        for item in latest[:3]:
+            feed.setdefault(item["id"], {**item, "tickers": []})["tickers"].append(ticker)
+        market = checked["evidence"]["market"]
+        rows.append({**base, "name": company["name"], "period": checked["period"], "days_held": (end - start).days,
+                     "change_pct": checked["rule"]["change_pct"], "hit": checked["rule"]["hit"],
+                     "crossed_on": crossed.isoformat() if crossed else None,
+                     "bars": market["bars"], "gaps": market["gaps"],
+                     "reasons": [{"id": r["id"], "text": r["text"], "kind": r["kind"], "status": r["status"],
+                                  "status_label": r["status_label"]} for r in checked["reasons"]],
+                     "news": {"in_period": len(articles), "named": checked["evidence"]["relevance"]["count"],
+                              "related": len(related), "latest": latest},
+                     "series": series})
+    good = [row for row in rows if "error" not in row]
+    return {
+        "as_of": as_of.isoformat(),
+        "data_mode": prices["mode"],
+        "totals": {"holdings": len(good), "hit": sum(1 for row in good if row["hit"]),
+                   "changed_reasons": sum(1 for row in good for r in row["reasons"] if r["status"] == "changed"),
+                   "related_news": sum(row["news"]["related"] for row in good)},
+        "holdings": rows,
+        "feed": sorted(feed.values(), key=lambda item: item["published"], reverse=True)[:12],
+        "note": "หน้านี้คิดด้วยโค้ดทั้งหมด ไม่ได้เรียก AI",
+    }
 
 
 class TypedReason(BaseModel):
     ticker: str = Field(..., min_length=1, max_length=20)
     text: str = Field(..., min_length=1, max_length=200)
+    ai_code: Optional[str] = Field(default=None, max_length=200)
 
 
 @router.post("/tiny/match")
-def match_typed_reason(body: TypedReason, db: Session = Depends(get_db)):
+def match_typed_reason(body: TypedReason, request: Request, db: Session = Depends(get_db)):
     """Which checkable options a reason the user typed corresponds to. The user decides whether to use them."""
     options = reason_options(_company(db, body.ticker))
-    model = gemini_from_env()
-    if model is None:
-        return {"connected": False, "options": []}
-    picked = match_reason(body.text, options, model)
-    return {"connected": True, "options": [o for o in options if o["id"] in picked]}
+    return match_for_user(db, gemini_from_env(), body.text, options, _may_use_model(body.ai_code, request))

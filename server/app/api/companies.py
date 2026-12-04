@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.team_mode import require_team_mode
 from app.models.company import Company
 from app.models.industry import Industry
 from app.schemas.company import CompanyCreate, CompanyOut, CompanySyncResult
@@ -62,7 +63,7 @@ def get_company(company_id: int, db: Session = Depends(get_db)):
     return _company_to_out(company, db)
 
 
-@router.post("/companies", response_model=CompanyOut, status_code=status.HTTP_201_CREATED)
+@router.post("/companies", response_model=CompanyOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_team_mode)])
 def create_company(company_in: CompanyCreate, db: Session = Depends(get_db)):
     """Create a company. Rejects duplicates by (ticker, market)."""
     market = company_in.market or company_in.exchange or "SET"
@@ -100,7 +101,7 @@ def create_company(company_in: CompanyCreate, db: Session = Depends(get_db)):
     return _company_to_out(company, db)
 
 
-@router.post("/companies/sync", response_model=CompanySyncResult, status_code=status.HTTP_200_OK)
+@router.post("/companies/sync", response_model=CompanySyncResult, status_code=status.HTTP_200_OK, dependencies=[Depends(require_team_mode)])
 def sync_companies_from_set(db: Session = Depends(get_db)):
     """Synchronize listed companies from official SET source or configured CSV fallback.
 

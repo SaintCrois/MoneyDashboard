@@ -69,7 +69,8 @@ def test_check_reports_the_rule_and_the_three_evidence_levels(price_file):
     assert result["rule"]["change_pct"] == pytest.approx(-20)
 
     market = result["evidence"]["market"]
-    assert market["market_pct"] + market["own_pct"] == pytest.approx(market["stock_pct"])
+    assert [bar["key"] for bar in market["bars"]] == ["stock", "market"]
+    assert market["gaps"][0]["points"] == pytest.approx(market["stock_pct"] - market["market_pct"])
 
     named = [n["id"] for n in result["evidence"]["relevance"]["news"]]
     assert named == [1]                                      # article 3 predates the purchase
@@ -133,10 +134,10 @@ def test_a_reason_the_user_typed_is_kept_as_typed_and_not_judged(price_file):
     assert reason["kind"] == "typed" and reason["status"] == "uncheckable"
 
 
-def test_market_figures_say_they_are_parts_of_one_move(price_file):
+def test_market_figures_are_worded_as_a_comparison(price_file):
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, [], path=price_file)
     market = result["evidence"]["market"]
-    assert "รวมกันเท่ากับที่หุ้นขยับ" in market["explain"]
+    assert market["explain"].startswith("ในช่วงเดียวกัน AOT ลง 20.0%") and "เทียบกับตลาด" in market["explain"]
     assert market["how_calculated"]
 
 
@@ -170,12 +171,26 @@ def test_trace_carries_no_raw_rows_from_the_price_file(price_file):
         assert raw not in text
 
 
-def test_parts_listed_in_the_card_add_up_to_the_stock_move(price_file):
+def test_the_move_is_shown_as_a_comparison_and_never_as_a_cause(price_file):
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), [], 15, [], path=price_file)
     market = result["evidence"]["market"]
-    assert sum(part["pct"] for part in market["parts"]) == pytest.approx(market["stock_pct"])
-    assert [part["key"] for part in market["parts"]] == ["market", "company"]   # no same-sector peers in this file
+    assert [bar["key"] for bar in market["bars"]] == ["stock", "market"]   # no same-sector peers in this file
+    assert market["bars"][0]["pct"] == pytest.approx(market["stock_pct"])
     assert market["group"] is None
+    assert "ไม่ใช่คำอธิบายสาเหตุ" in market["caution"]
+    said = market["explain"] + result["summary"]["move"] + str(result["trace"][1])
+    for causal in ("เพราะ", "ส่วนของบริษัทเอง", "ตัวบริษัทเอง", "มาจาก"):
+        assert causal not in said, causal
+
+
+def test_gaps_are_worded_by_direction():
+    from app.services.tiny_service import _versus
+    assert _versus(-30.0, -12.5) == "ลงมากกว่า 17.5 จุด"
+    assert _versus(-5.0, -12.0) == "ลงน้อยกว่า 7.0 จุด"
+    assert _versus(8.0, 3.0) == "ขึ้นมากกว่า 5.0 จุด"
+    assert _versus(4.0, -6.0) == "สูงกว่า 10.0 จุด"
+    assert _versus(-6.0, 4.0) == "ต่ำกว่า 10.0 จุด"
+    assert _versus(2.0, 2.01) == "ขยับเท่ากัน"
 
 
 RATIO_HEADER = "date,symbol,totalVolume,close,adjClose,marketCap,pe,pbv,bvps,dividendYield\n"
@@ -223,7 +238,7 @@ def test_trace_reports_the_whole_news_store_when_given_only_the_window(price_fil
 def test_summary_names_the_largest_part_and_counts_reasons_without_advice(price_file):
     result = check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["dividend", "cheap_pe", "typed:x"], 15, [], path=price_file)
     summary = result["summary"]
-    assert summary["move"].startswith("ราคาลง 20.0% ส่วนที่ใหญ่ที่สุดคือ")
+    assert summary["move"].startswith("ราคาลง 20.0% ในช่วงเดียวกัน ตลาด")
     assert "เพราะ" not in summary["move"] and "ยังไม่ใช่ข้อสรุป" in summary["note"]
     assert summary["reasons"] == "เหตุผลที่จด 3 ข้อ: พบข้อมูลที่ต่างจากวันที่ซื้อ 1 ข้อ ยังไม่พบข้อมูลที่ขัด 1 ข้อ ไทนี่ตรวจให้ไม่ได้ 1 ข้อ"
     for word in ("ควรซื้อ", "ควรขาย", "ควรถือ", "ถือต่อ", "ขายทิ้ง"):
@@ -244,7 +259,7 @@ def test_ai_result_is_attached_and_logged_without_touching_computed_parts(price_
     apply_ai(result, ai)
     step = result["trace"][6]
     assert step["source"] == "โมเดล stand-in" and "ไม่ส่งราคา" in step["input"]
-    assert step["output"] == "ได้ข้อความที่ผ่านการตรวจ 1 ข้อ ตัดออก 2 ข้อ (มีตัวเลขที่ไม่ได้อยู่ในข่าว)"
+    assert step["output"] == "ได้ข้อความที่ผ่านการตรวจ 1 ข้อ และความเห็นรายเหตุผล 0 ข้อ ตัดออก 2 ข้อ (มีตัวเลขที่ไม่ได้อยู่ในข่าว)"
     assert not any("ยังไม่ได้ใช้ AI" in limit for limit in result["limits"])
     assert before == (result["rule"], result["evidence"]["market"]["stock_pct"], [r["status"] for r in result["reasons"]])
 
@@ -262,3 +277,16 @@ def test_a_reason_the_model_tied_news_to_is_marked_as_having_something_to_read(p
     apply_ai(result, ai)
     assert [r["status"] for r in result["reasons"]] == ["review", "changed", "review"]   # the figure-based one is untouched
     assert result["summary"]["reasons"] == "เหตุผลที่จด 3 ข้อ: พบข้อมูลที่ต่างจากวันที่ซื้อ 1 ข้อ มีข่าวให้อ่านเอง 2 ข้อ"
+
+
+def test_the_ai_step_says_whether_the_model_was_called(price_file):
+    def fresh():
+        return check_thesis(AOT, date(2026, 6, 1), date(2026, 6, 30), ["business:tourism"], 15, ARTICLES, path=price_file)
+    base = {"connected": True, "model": "stand-in", "items": [], "dropped": {}, "read": {"articles": 0, "reasons": 1}, "usage": {}}
+    nothing = apply_ai(fresh(), {**base, "state": "nothing_to_read"})["trace"][6]
+    assert nothing["output"] == "ไม่มีข่าวให้อ่าน จึงไม่ได้เรียก AI ในการเช็กครั้งนี้"
+    called = apply_ai(fresh(), {**base, "state": "called", "read": {"articles": 3, "reasons": 1},
+                                "usage": {"input_tokens": 900, "output_tokens": 120}})["trace"][6]
+    assert called["output"].startswith("เรียก AI หนึ่งครั้ง ส่งเข้า 900 โทเคน ได้คำตอบ 120 โทเคน")
+    stored = apply_ai(fresh(), {**base, "state": "stored", "stored": True, "read_on": "2026-12-04"})["trace"][6]
+    assert "ครั้งนี้ไม่ได้เรียกโมเดลใหม่" in stored["output"] and "เรียก AI หนึ่งครั้ง" not in stored["output"]

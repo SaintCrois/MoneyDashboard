@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
+from app.team_mode import require_team_mode
 from app.models.company import Company
 from app.models.event import Event
 from app.models.event_company import EventCompany
@@ -60,7 +61,7 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
     return event
 
 
-@router.post("/events/process", response_model=EventProcessStats, status_code=status.HTTP_200_OK)
+@router.post("/events/process", response_model=EventProcessStats, status_code=status.HTTP_200_OK, dependencies=[Depends(require_team_mode)])
 def process_events(db: Session = Depends(get_db)):
     """Process unprocessed news articles into structured events."""
     stats = process_unprocessed_articles(db)

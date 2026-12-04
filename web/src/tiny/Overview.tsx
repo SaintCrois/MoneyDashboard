@@ -1,0 +1,411 @@
+import { useMemo, useState } from "react";
+import { ArrowRight, Plus, Trash2 } from "lucide-react";
+import { useLoad, useStored } from "../hooks";
+import {
+  checkProblem,
+  signedPct,
+  thaiDate,
+  tinyApi,
+  type CheckResult,
+  type Demo,
+  type Note,
+  type Overview as OverviewData,
+  type OverviewHolding,
+} from "../tinyApi";
+import { CheckCard, DataPill, SourceLink } from "./CheckCard";
+import { OUTLETS_KEY } from "./model";
+
+/**
+ * The dashboard of everything the user recorded: each stock since its purchase, next to the
+ * market and its sector, the level the user set, the state of each reason, and the news
+ * tied to the company. Code only; the AI reading is asked for on a full check, one at a time.
+ */
+
+const pct = (value: number) => signedPct(value);
+
+/**
+ * One holding is one stock bought on one day. Recording it again (easy to do while trying the
+ * chat, even with other reasons) does not make a second holding: the newest record stands for it.
+ */
+const sameRecord = (note: Note) => `${note.ticker}|${note.bought_on}`;
+
+/** A step for the chart's horizontal lines that gives a handful of them over the range. */
+function tickStep(span: number): number {
+  return [5, 10, 20, 25, 50, 100].find((step) => span / step <= 5) ?? 200;
+}
+
+/** The stock, its sector and the market since the purchase, with the level the user set. */
+function MoveChart({ holding }: { holding: OverviewHolding }) {
+  const { series, threshold, crossed_on: crossedOn } = holding;
+  const W = 640, H = 250, L = 46, R = 14, T = 12, B = 26;
+  const lines = [
+    { key: "market", values: series.market },
+    { key: "peers", values: series.peers },
+    { key: "stock", values: series.stock },
+  ].filter((line): line is { key: string; values: (number | null)[] } => !!line.values);
+  const all = lines.flatMap((line) => line.values).filter((v): v is number => v != null);
+  const low = Math.min(...all, -threshold, 0), high = Math.max(...all, 0);
+  const step = tickStep(high - low);
+  const min = Math.floor(low / step) * step, max = Math.ceil(high / step) * step || step;
+  const n = series.days.length;
+  const x = (i: number) => L + (i / Math.max(n - 1, 1)) * (W - L - R);
+  const y = (v: number) => T + ((max - v) / (max - min)) * (H - T - B);
+  const path = (values: (number | null)[]) =>
+    values.map((v, i) => (v == null ? "" : `${i === 0 || values[i - 1] == null ? "M" : "L"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)).join(" ");
+  const ticks: number[] = [];
+  for (let v = min; v <= max; v += step) ticks.push(v);
+  const crossedAt = crossedOn ? series.days.findIndex((day) => day >= crossedOn) : -1;
+  const mid = Math.floor((n - 1) / 2);
+  return (
+    <figure className="tn-ov-chart">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`กราฟ ${holding.ticker} เทียบกับตลาดและหุ้นกลุ่มเดียวกัน ตั้งแต่วันที่ซื้อ`}>
+        {ticks.map((v) => (
+          <g key={v}>
+            <line className={v === 0 ? "tn-ov-zero" : "tn-ov-grid"} x1={L} x2={W - R} y1={y(v)} y2={y(v)} />
+            <text className="tn-ov-tick" x={L - 6} y={y(v) + 4} textAnchor="end">
+              {v > 0 ? "+" : ""}
+              {v}%
+            </text>
+          </g>
+        ))}
+        <line className="tn-ov-level" x1={L} x2={W - R} y1={y(-threshold)} y2={y(-threshold)} />
+        <text className="tn-ov-level-text" x={W - R} y={y(-threshold) - 5} textAnchor="end">
+          ระดับที่คุณตั้ง ลง {threshold}%
+        </text>
+        {lines.map((line) => (
+          <path key={line.key} className={`tn-ov-line is-${line.key}`} d={path(line.values)} />
+        ))}
+        {crossedAt >= 0 ? <circle className="tn-ov-cross" cx={x(crossedAt)} cy={y(series.stock[crossedAt])} r="4.5" /> : null}
+        {[0, mid, n - 1].map((i, at) => (
+          <text key={i} className="tn-ov-tick" x={x(i)} y={H - 6} textAnchor={at === 0 ? "start" : at === 2 ? "end" : "middle"}>
+            {thaiDate(series.days[i])}
+          </text>
+        ))}
+      </svg>
+    </figure>
+  );
+}
+
+/** One reason with the state of its evidence, in the same words as the result card. */
+function ReasonState({ reason }: { reason: OverviewHolding["reasons"][number] }) {
+  const tone = reason.status === "same" ? "ok" : reason.status === "changed" || reason.status === "review" ? "flag" : "quiet";
+  return (
+    <li>
+      <span>{reason.text}</span>
+      <span className={`tn-pill tn-pill-${tone}`}>{reason.status_label}</span>
+    </li>
+  );
+}
+
+function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; note: Note; asOf: string; onRemove: () => void }) {
+  const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
+  const [full, setFull] = useState<{ status: "idle" | "loading" } | { status: "error"; problem: string } | { status: "ready"; result: CheckResult }>({
+    status: "idle",
+  });
+  const others = holding.bars.slice(1);
+
+  function check(aiCode?: string): Promise<void> {
+    if (aiCode === undefined) setFull({ status: "loading" });
+    return tinyApi.check(note, asOf, outlets, aiCode).then(
+      (result) => setFull({ status: "ready", result }),
+      (error: unknown) => {
+        if (aiCode !== undefined) throw error;
+        setFull({ status: "error", problem: checkProblem(error) });
+      },
+    );
+  }
+
+  return (
+    <section className="tn-panel tn-ov-detail" aria-label={`รายละเอียดของ ${holding.ticker}`}>
+      <header className="tn-ov-figure">
+        <p className="tn-ov-label">
+          {holding.ticker} ตั้งแต่วันที่ซื้อ {thaiDate(holding.period.start)} ถึง {thaiDate(holding.period.end)}
+        </p>
+        <p className={`tn-ov-big${holding.change_pct <= -0.05 ? " is-down" : holding.change_pct >= 0.05 ? " is-up" : ""}`}>{pct(holding.change_pct)}</p>
+        <ul className="tn-ov-versus">
+          {others.map((bar) => (
+            <li key={bar.key}>
+              <i className={`tn-ov-swatch is-${bar.key}`} aria-hidden />
+              <span>{bar.label}</span>
+              <b>{pct(bar.pct)}</b>
+            </li>
+          ))}
+          <li>
+            <i className="tn-ov-swatch is-stock" aria-hidden />
+            <span>
+              {holding.gaps[0].label} {holding.ticker}
+            </span>
+            <b>{holding.gaps[0].text}</b>
+          </li>
+        </ul>
+      </header>
+
+      <MoveChart holding={holding} />
+      <p className="tn-fine">เป็นการเทียบว่าหุ้นขยับไปพร้อมกับตลาดและกลุ่มหรือไม่ ไม่ได้บอกว่าราคาขยับเพราะอะไร</p>
+
+      <dl className="tn-ov-tiles">
+        <div>
+          <dt>ระดับที่คุณตั้งไว้ ลง {holding.threshold}%</dt>
+          <dd>{holding.crossed_on ? `ถึงครั้งแรก ${thaiDate(holding.crossed_on)}` : "ยังไม่เคยถึง"}</dd>
+        </div>
+        <div>
+          <dt>ถือมาแล้ว</dt>
+          <dd>{holding.days_held.toLocaleString("th-TH")} วัน</dd>
+        </div>
+        <div>
+          <dt>ข่าวที่เกี่ยวกับธุรกิจ</dt>
+          <dd>
+            {holding.news.related} ข่าว เอ่ยชื่อบริษัท {holding.news.named} ข่าว
+          </dd>
+        </div>
+      </dl>
+
+      <div>
+        <h3>เหตุผลที่จดไว้ กับข้อมูลล่าสุด</h3>
+        {holding.reasons.length ? (
+          <ul className="tn-ov-reasons">
+            {holding.reasons.map((reason) => (
+              <ReasonState key={reason.id} reason={reason} />
+            ))}
+          </ul>
+        ) : (
+          <p className="tn-fine">รายการนี้ไม่ได้จดเหตุผลไว้</p>
+        )}
+      </div>
+
+      <div className="tn-row">
+        <button type="button" className="tn-btn tn-btn-primary" disabled={full.status === "loading"} onClick={() => void check()}>
+          {full.status === "loading" ? "กำลังเช็ก" : "เปิดผลเช็กเต็ม"}
+          <ArrowRight aria-hidden size={16} />
+        </button>
+        <button type="button" className="tn-btn tn-btn-ghost" onClick={onRemove}>
+          <Trash2 aria-hidden size={16} />
+          ลบรายการนี้
+        </button>
+      </div>
+      {full.status === "error" ? <p className="tn-fine">{full.problem}</p> : null}
+      {full.status === "ready" ? (
+        <div className="tn-note">
+          <CheckCard note={note} result={full.result} onAskAi={(code) => check(code)} startOpen />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** A cell tinted by how far the figure is from zero: red when down, green when up. */
+function Heat({ value, points = false }: { value: number | null; points?: boolean }) {
+  if (value == null) return <td className="tn-ov-num">ไม่มี</td>;
+  const strength = Math.min(Math.abs(value) / 40, 1).toFixed(2);
+  return (
+    <td className={`tn-ov-num tn-ov-heat${value < 0 ? " is-down" : " is-up"}`} style={{ "--heat": strength } as React.CSSProperties}>
+      {points ? `${value > 0 ? "+" : ""}${value.toFixed(1)}` : pct(value)}
+    </td>
+  );
+}
+
+export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: Note[]; setNotes: (notes: Note[]) => void }) {
+  // Notes are kept newest first, so the first record of each stock and purchase day is the latest one.
+  const notes = useMemo(() => {
+    const seen = new Set<string>();
+    return every.filter((note) => !seen.has(sameRecord(note)) && seen.add(sameRecord(note)));
+  }, [every]);
+  const repeats = every.length - notes.length;
+  const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [filling, setFilling] = useState(false);
+  const key = notes.map((note) => note.id).join("|");
+  const [state] = useLoad<OverviewData | null>(() => (notes.length ? tinyApi.overview(notes, outlets) : Promise.resolve(null)), [key, outlets?.join("|")]);
+  const data = state.status === "ready" ? state.data : null;
+  const good = useMemo(() => (data ? data.holdings.filter((h): h is OverviewHolding => !("error" in h)) : []), [data]);
+  const current = good.find((h) => h.id === picked) ?? good[0];
+  const noteOf = (id: string) => notes.find((note) => note.id === id);
+
+  /** One click fills the dashboard with the demo stocks, each bought at the start of its steepest fall. */
+  async function addSamples() {
+    setFilling(true);
+    try {
+      const made = await Promise.all(
+        demo.stocks.map(async (stock): Promise<Note> => {
+          const { reasons } = await tinyApi.reasons(stock.ticker);
+          const chosen = [reasons.find((r) => r.kind === "news"), reasons.find((r) => r.id === "dividend")].filter((r) => !!r);
+          return {
+            id: `${stock.ticker}-sample`,
+            ticker: stock.ticker,
+            name: stock.name,
+            bought_on: stock.window.start,
+            reasons: chosen.map((r) => ({ id: r.id, text: r.text, typed: false })),
+            threshold: 15,
+            created_at: new Date().toISOString(),
+            seconds: 0,
+          };
+        }),
+      );
+      setNotes([...made, ...every.filter((note) => !made.some((m) => m.id === note.id))].slice(0, 30));
+    } finally {
+      setFilling(false);
+    }
+  }
+
+  if (!notes.length) {
+    return (
+      <div className="tn-panel tn-ov-empty">
+        <h2>ยังไม่ได้จดหุ้นตัวไหน</h2>
+        <p>หน้านี้จะรวมหุ้นทุกตัวที่จดไว้ให้ดูพร้อมกัน ว่าตั้งแต่ซื้อมาขยับเท่าไรเทียบกับตลาด ถึงระดับที่ตั้งไว้หรือยัง และมีข่าวอะไรที่เกี่ยวข้อง</p>
+        <div className="tn-row">
+          <a className="tn-btn tn-btn-primary" href="#/">
+            ไปจดเหตุผลแรก
+            <ArrowRight aria-hidden size={16} />
+          </a>
+          <button type="button" className="tn-btn tn-btn-ghost" disabled={filling} onClick={() => void addSamples()}>
+            <Plus aria-hidden size={16} />
+            {filling ? "กำลังใส่" : `ใส่หุ้นตัวอย่าง ${demo.stocks.length} ตัว`}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (state.status === "loading") return <p className="tn-hint">กำลังรวมข้อมูลของหุ้นที่จดไว้</p>;
+  if (!data) return <p className="tn-panel">รวมข้อมูลไม่สำเร็จ ลองเปิดหน้านี้ใหม่อีกครั้ง</p>;
+
+  const failed = data.holdings.filter((h) => "error" in h);
+  // A real row to explain the "ต่างตลาด" column with: the one being looked at.
+  const marketBar = current?.bars.find((bar) => bar.key === "market");
+  const marketGap = current?.gaps.find((gap) => gap.key === "market");
+  const example = current && marketBar && marketGap ? { ticker: current.ticker, change_pct: current.change_pct, market: marketBar.pct, points: marketGap.points } : null;
+  return (
+    <div className="tn-ov">
+      <dl className="tn-ov-kpis" aria-label="สรุปของหุ้นที่จดไว้">
+        <div>
+          <dd>{data.totals.holdings}</dd>
+          <dt>หุ้นที่จดไว้</dt>
+        </div>
+        <div>
+          <dd>{good.filter((h) => h.crossed_on).length}</dd>
+          <dt>ตัวที่เคยลงถึงระดับที่ตั้งไว้</dt>
+        </div>
+        <div>
+          <dd>{data.totals.changed_reasons}</dd>
+          <dt>เหตุผลที่ข้อมูลต่างจากวันที่ซื้อ</dt>
+        </div>
+        <div>
+          <dd>{data.totals.related_news.toLocaleString("th-TH")}</dd>
+          <dt>ข่าวที่เกี่ยวกับธุรกิจของหุ้นที่จด</dt>
+        </div>
+      </dl>
+      <p className="tn-fine tn-ov-asof">
+        ข้อมูลถึง {thaiDate(data.as_of)} <DataPill mode={data.data_mode} /> {data.note}
+      </p>
+
+      <div className="tn-ov-main">
+        {current && noteOf(current.id) ? (
+          <Detail
+            key={current.id}
+            holding={current}
+            note={noteOf(current.id)!}
+            asOf={data.as_of}
+            onRemove={() => {
+              const gone = sameRecord(noteOf(current.id)!);
+              setNotes(every.filter((note) => sameRecord(note) !== gone));
+            }}
+          />
+        ) : null}
+
+        <section className="tn-panel tn-ov-list">
+          <h2>หุ้นที่จดไว้ทั้งหมด ตั้งแต่วันที่ซื้อ</h2>
+          <div className="tn-ov-scroll">
+            <table className="tn-ov-table">
+              <thead>
+                <tr>
+                  <th scope="col">หุ้น</th>
+                  <th scope="col">หุ้นนี้</th>
+                  <th scope="col">กลุ่ม</th>
+                  <th scope="col">ตลาด</th>
+                  <th scope="col" title="หุ้นนี้ลบด้วยตลาด เป็นจุดเปอร์เซ็นต์">ต่างตลาด</th>
+                  <th scope="col">ระดับที่ตั้ง</th>
+                  <th scope="col">ข่าว</th>
+                </tr>
+              </thead>
+              <tbody>
+                {good.map((h) => {
+                  const peers = h.bars.find((bar) => bar.key === "peers");
+                  const market = h.bars.find((bar) => bar.key === "market");
+                  const gap = h.gaps.find((g) => g.key === "market");
+                  return (
+                    <tr key={h.id} aria-selected={h.id === current?.id} onClick={() => setPicked(h.id)}>
+                      <th scope="row">
+                        <button type="button" onClick={() => setPicked(h.id)}>
+                          {h.ticker}
+                        </button>
+                        <span>ซื้อ {thaiDate(h.bought_on)}</span>
+                      </th>
+                      <Heat value={h.change_pct} />
+                      <Heat value={peers ? peers.pct : null} />
+                      <Heat value={market ? market.pct : null} />
+                      <Heat value={gap ? gap.points : null} points />
+                      <td>
+                        {h.hit ? (
+                          <span className="tn-pill tn-pill-flag">ต่ำกว่าอยู่</span>
+                        ) : h.crossed_on ? (
+                          <span className="tn-pill tn-pill-flag">เคยถึง</span>
+                        ) : (
+                          <span className="tn-pill tn-pill-quiet">ยังไม่เคย</span>
+                        )}
+                      </td>
+                      <td className="tn-ov-num">{h.news.related}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="tn-fine">
+            กดที่แถวเพื่อดูกราฟและเหตุผลของหุ้นตัวนั้น สีเข้มขึ้นเมื่อขยับไกลจากศูนย์มากขึ้น
+            {repeats ? ` หุ้นตัวเดียวกันที่ซื้อวันเดียวกันนับเป็นรายการเดียว ใช้ที่จดล่าสุด จึงซ่อนไว้ ${repeats} รายการ` : ""}
+          </p>
+          {example ? (
+            <p className="tn-fine">
+              <b>ต่างตลาด</b> คือหุ้นนี้ลบด้วยตลาด ในช่วงเดียวกัน เช่น {example.ticker} ได้ {pct(example.change_pct)} ส่วนตลาดได้ {pct(example.market)} จึงต่างกัน{" "}
+              {example.points > 0 ? "+" : ""}
+              {example.points.toFixed(1)} จุด แปลว่า{example.points < 0 ? "หุ้นนี้ทำได้แย่กว่าตลาด" : "หุ้นนี้ทำได้ดีกว่าตลาด"} ตลาดในที่นี้คือหุ้นทุกตัวในไฟล์ราคารวมกัน
+              ไม่ใช่ดัชนี SET
+            </p>
+          ) : null}
+          {failed.length ? <p className="tn-fine">รวมไม่ได้ {failed.length} รายการ: {failed.map((h) => `${h.ticker} (${"error" in h ? h.error : ""})`).join(" ")}</p> : null}
+          <a className="tn-link" href="#/">
+            จดหุ้นเพิ่ม
+            <ArrowRight aria-hidden size={14} />
+          </a>
+        </section>
+      </div>
+
+      <section className="tn-panel">
+        <h2>ข่าวล่าสุดที่เกี่ยวกับหุ้นที่จดไว้</h2>
+        {data.feed.length ? (
+          <ul className="tn-ov-feed">
+            {data.feed.map((item) => (
+              <li key={item.id}>
+                <SourceLink title={item.title} url={item.url} />
+                <span>
+                  {item.source} {thaiDate(item.published)}
+                </span>
+                <span className="tn-ov-tags">
+                  {item.tickers.map((ticker) => (
+                    <button key={ticker} type="button" onClick={() => setPicked(good.find((h) => h.ticker === ticker)?.id ?? null)}>
+                      {ticker}
+                    </button>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="tn-fine">ยังไม่มีข่าวที่จับคู่กับหุ้นที่จดไว้ในช่วงที่ถือ</p>
+        )}
+        <p className="tn-fine">
+          จับคู่ข่าวกับบริษัทด้วยคำสำคัญ ยังไม่ได้ใช้ AI <a href="#/how">เลือกแหล่งข่าว</a>
+        </p>
+      </section>
+    </div>
+  );
+}

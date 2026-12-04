@@ -13,6 +13,9 @@ from app.models.impact_assessment import ImpactAssessment  # noqa: F401
 from app.models.industry import Industry  # noqa: F401
 from app.models.market_data import MarketData  # noqa: F401
 from app.models.news_article import NewsArticle  # noqa: F401
+from app.models.news_source_status import NewsSourceStatus  # noqa: F401
+from app.models.tiny_ai_record import TinyAiReading, TinyAiUsage  # noqa: F401
+from app.models.tiny_news_source import TinyNewsSource  # noqa: F401
 
 __all__ = [
     "Company",
@@ -24,4 +27,8 @@ __all__ = [
     "Industry",
     "MarketData",
     "NewsArticle",
+    "NewsSourceStatus",
+    "TinyAiReading",
+    "TinyAiUsage",
+    "TinyNewsSource",
 ]

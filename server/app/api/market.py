@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.team_mode import require_team_mode
 from app.models.company import Company
 from app.schemas.market import MarketAnalysisOut, MarketDataCreate, MarketDataOut
 from app.services.market_service import (
@@ -35,6 +36,7 @@ def list_company_market_data(company_id: int, db: Session = Depends(get_db)):
 
 @router.post(
     "/companies/{company_id}/market-data",
+    dependencies=[Depends(require_team_mode)],
     response_model=MarketDataOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -71,7 +73,7 @@ def get_company_market_analysis(company_id: int, db: Session = Depends(get_db)):
     )
 
 
-@router.post("/companies/{company_id}/market-data/import")
+@router.post("/companies/{company_id}/market-data/import", dependencies=[Depends(require_team_mode)])
 async def import_company_market_data(
     company_id: int,
     file: UploadFile = File(...),

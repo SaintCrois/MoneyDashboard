@@ -279,3 +279,19 @@ def test_default_sources_configuration_verified():
         assert by_name[required].url == ""
         assert by_name[required].notes
 
+
+
+def test_only_web_links_are_kept_from_a_feed():
+    """A feed is outside text: a link that is not http(s) is never stored or shown as a link."""
+    assert _normalize_url("javascript:alert(1)") is None
+    assert _normalize_url("data:text/html,x") is None
+    assert _normalize_url("HTTPS://example.com/a") == "https://example.com/a"
+
+
+def test_tracking_parameters_go_but_an_article_id_stays():
+    """Two articles that differ only by ``id`` must stay two articles with working links."""
+    assert _normalize_url("https://example.com/news.php?id=123&utm_source=rss") == "https://example.com/news.php?id=123"
+    assert _normalize_url("https://example.com/news.php?id=124") != _normalize_url("https://example.com/news.php?id=123")
+    assert _normalize_url("https://www.bbc.com/news/articles/abc?at_medium=RSS&at_campaign=rss") == "https://www.bbc.com/news/articles/abc"
+    assert _normalize_url("https://finance.yahoo.com/news/x.html?.tsrc=rss") == "https://finance.yahoo.com/news/x.html"
+    assert _normalize_url("https://www.aljazeera.com/news/x?traffic_source=rss#top") == "https://www.aljazeera.com/news/x"

@@ -86,14 +86,13 @@ def test_event_full_flow(db, client):
     stats = resp.json()
     assert stats["processed"] >= 1, stats
 
-    # Retrieve the created event
-    resp = client.get("/api/events")
-    assert resp.status_code == 200
-    events = resp.json()
-    event = next((e for e in events if e["title"] == event_title), None)
-    assert event is not None, events
-    event_id = event["id"]
-    assert event["source_article_id"] == article.id
+    # Retrieve the created event. The list is paged and the development database may hold
+    # many events from freshly pulled news, so the event is found by its article, then read back.
+    from app.models.event import Event
+    assert client.get("/api/events").status_code == 200
+    made = db.query(Event).filter(Event.source_article_id == article.id).first()
+    assert made is not None and made.title == event_title
+    event_id = made.id
 
     # Event details
     resp = client.get(f"/api/events/{event_id}")

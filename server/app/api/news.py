@@ -1,5 +1,6 @@
 """News article API endpoints."""
 
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -10,8 +11,26 @@ from app.database import get_db
 from app.models.news_article import NewsArticle
 from app.schemas.news import NewsArticleOut, NewsIngestStats
 from app.services.news_service import ingest_articles
+from app.team_mode import team_mode
 
 router = APIRouter()
+
+# The web page lets any visitor ask for fresh news. Each run fetches every feed, so
+# outside team mode a run is skipped when the feeds were checked this recently.
+INGEST_COOLDOWN = timedelta(minutes=10)
+
+
+def _checked_recently(db: Session) -> bool:
+    try:
+        last = db.execute(text("SELECT max(last_checked_at) FROM news_source_status")).scalar()
+    except Exception:  # the status table is optional
+        db.rollback()
+        return False
+    if last is None:
+        return False
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - last < INGEST_COOLDOWN
 
 
 @router.get("/news", response_model=List[NewsArticleOut])
@@ -95,6 +114,9 @@ def get_news_article(article_id: int, db: Session = Depends(get_db)):
 @router.post("/news/ingest", response_model=NewsIngestStats, status_code=status.HTTP_200_OK)
 def ingest_news(db: Session = Depends(get_db)):
     """Trigger news ingestion from configured sources."""
+    if not team_mode() and _checked_recently(db):
+        return {"ingested": 0, "skipped_duplicate": 0, "errors": 0, "sources": [],
+                "status": "Skipped: feeds were checked less than 10 minutes ago"}
     stats = ingest_articles(db)
     return stats
 

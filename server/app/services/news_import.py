@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.models.news_article import NewsArticle
 from app.services.thailand_relevance_service import classify_thailand_relevance
+from app.team_mode import thai_today
 
 COLUMNS = ["published", "source", "title", "url", "summary"]
 REQUIRED = COLUMNS[:4]
@@ -37,7 +38,7 @@ def _clean(row: dict) -> dict:
         day = date.fromisoformat(values["published"][:10])
     except ValueError as exc:
         raise RowProblem("วันที่ต้องเขียนแบบ 2025-03-14") from exc
-    if not EARLIEST <= day <= date.today():
+    if not EARLIEST <= day <= thai_today():
         raise RowProblem("วันที่อยู่นอกช่วงที่รับได้")
     if not re.match(r"https?://[^\s/]+\.[^\s/]+", values["url"]) or len(values["url"]) > 2000:
         raise RowProblem("ลิงก์ต้องเป็นที่อยู่เว็บที่ขึ้นต้นด้วย http:// หรือ https://")
@@ -83,7 +84,7 @@ def import_rows(db: Session, rows: Iterable[dict]) -> dict:
         relevance = classify_thailand_relevance(values["title"], values["summary"], None)
         db.add(NewsArticle(
             title=values["title"], source=values["source"], url=values["url"],
-            # Midday UTC keeps the article on the same calendar day in Thailand.
+            # 05:00 UTC is midday in Thailand, so the article stays on the day that was typed.
             published_at=datetime(values["day"].year, values["day"].month, values["day"].day, 5, tzinfo=timezone.utc),
             fetched_at=now, summary=values["summary"] or None,
             thailand_relevance=relevance.classification, relevance_reason=relevance.reason,

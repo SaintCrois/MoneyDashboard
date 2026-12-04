@@ -39,8 +39,16 @@ def test_rule_based_classifier_uncertain():
     assert confidence <= 0.5
 
 
+def _waiting(db) -> int:
+    """Articles in the database that have no event yet. The development database may hold
+    freshly pulled news, so the tests count from whatever is there instead of assuming none."""
+    return (db.query(NewsArticle).outerjoin(Event, Event.source_article_id == NewsArticle.id)
+            .filter(Event.id.is_(None)).count())
+
+
 def test_process_unprocessed_articles_creates_events(db):
     """Processing creates events from articles without linked events."""
+    already_waiting = _waiting(db)
     article_url = "https://example.com/event-test-unique"
     event_title = "Event Test Unique Article"
     article = NewsArticle(
@@ -57,7 +65,7 @@ def test_process_unprocessed_articles_creates_events(db):
 
     stats = EventProcessor().process_unprocessed_articles(db)
 
-    assert stats["processed"] == 1, stats
+    assert stats["processed"] + stats["skipped"] == already_waiting + 1, stats
     assert stats["errors"] == 0, stats
     event = db.query(Event).filter(Event.source_article_id == article.id).first()
     assert event is not None
@@ -81,7 +89,8 @@ def test_process_unprocessed_articles_prevents_duplicates(db):
     db.flush()
 
     first = EventProcessor().process_unprocessed_articles(db)
-    assert first["processed"] == 1, first
+    assert first["processed"] >= 1, first
+    assert db.query(Event).filter(Event.source_article_id == article.id).count() == 1
 
     second = EventProcessor().process_unprocessed_articles(db)
     assert second["processed"] == 0, second

@@ -9,40 +9,18 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.company import Company
 from app.models.news_article import NewsArticle
+from app.services.catalog import article_dict as _article_dict, list_companies as _companies
 from app.services.keyword_insight import MATCH_LEVELS, SCENARIOS, rank_news, related_companies
 
 router = APIRouter()
 
 POOL_SIZE = 400
 LEVEL_PATTERN = "^(strict|medium|loose)$"
-
-
-def _article_dict(a: NewsArticle) -> dict:
-    return {
-        "id": a.id,
-        "title": a.title,
-        "source": a.source,
-        "url": a.url,
-        "published_at": a.published_at.isoformat() if a.published_at else None,
-        "summary": a.summary,
-        "thailand_relevance": a.thailand_relevance,
-    }
-
-
-def _company_dict(c: Company) -> dict:
-    return {
-        "id": c.id,
-        "ticker": c.ticker,
-        "name": c.name,
-        "industry_name": c.industry.name if c.industry else None,
-        "sector": c.sector,
-        "description": c.description,
-    }
 
 
 def _pool(db: Session) -> list[dict]:
@@ -53,11 +31,6 @@ def _pool(db: Session) -> list[dict]:
         .all()
     )
     return [_article_dict(a) for a in rows]
-
-
-def _companies(db: Session) -> list[dict]:
-    rows = db.query(Company).options(joinedload(Company.industry)).order_by(Company.ticker).all()
-    return [_company_dict(c) for c in rows]
 
 
 def _item(n: int, ranked: dict) -> dict:

@@ -15,6 +15,7 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import List, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
@@ -28,6 +29,8 @@ from app.services.thailand_relevance_service import classify_thailand_relevance
 logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 15
+# A feed bigger than this is not read into memory.
+MAX_FEED_BYTES = 5_000_000
 REQUEST_HEADERS = {
     "User-Agent": "AI-Investment-Radar/1.0 (news ingestion; no auth required)",
     "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
@@ -36,16 +39,31 @@ REQUEST_HEADERS = {
 ATOM_NS = "{http://www.w3.org/2005/Atom}"
 
 
+# Link parameters that only say where a click came from. They are removed so the same
+# article is recognised whichever feed it arrived through. Any other parameter is kept:
+# on some sites it is the article itself (for example ``news.php?id=123``).
+_TRACKING_PREFIXES = ("utm", "at_", "mc_", "pk_")
+_TRACKING_NAMES = {".tsrc", "traffic_source", "fbclid", "gclid", "igshid", "ref", "ref_src", "cmpid", "cmp",
+                   "ocid", "oc", "ncid", "source", "src", "taid", "partner", "rss"}
+
+
+def _is_tracking(name: str) -> bool:
+    name = name.lower()
+    return name in _TRACKING_NAMES or name.startswith(_TRACKING_PREFIXES)
+
+
 def _normalize_url(url: Optional[str]) -> Optional[str]:
     """Normalize a URL so duplicates are detected consistently."""
     if not url:
         return None
     url = url.strip()
-    if not url:
+    # A feed is outside text. Only web links are stored: the page shows them as links,
+    # and a link such as "javascript:..." must never reach a reader.
+    if not url.lower().startswith(("http://", "https://")):
         return None
-    # Strip tracking/query noise and trailing slash for stable dedup.
-    if "?" in url:
-        url = url.split("?", 1)[0]
+    parts = urlsplit(url)
+    kept = [(name, value) for name, value in parse_qsl(parts.query, keep_blank_values=True) if not _is_tracking(name)]
+    url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), ""))
     if url.endswith("/"):
         url = url[:-1]
     return url or None
@@ -109,7 +127,10 @@ def _fetch_feed(url: str, timeout: int = REQUEST_TIMEOUT_SECONDS) -> dict:
             status = response.getcode()
         headers = getattr(response, "headers", None)
         content_type = headers.get("Content-Type") if headers else None
-        body = response.read().decode("utf-8", errors="replace")
+        raw = response.read(MAX_FEED_BYTES + 1)
+        if len(raw) > MAX_FEED_BYTES:
+            raise OSError(f"Feed is larger than {MAX_FEED_BYTES} bytes")
+        body = raw.decode("utf-8", errors="replace")
         return {"body": body, "http_status": status, "content_type": content_type}
 
 

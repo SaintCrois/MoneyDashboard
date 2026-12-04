@@ -1,5 +1,19 @@
 [
   {
+    "date": "2026-12-04",
+    "macrostructure": "Stat-Led dashboard (figure and chart, ledger table, news)",
+    "theme": "studied-DNA",
+    "enrichment": "hand-built SVG line chart",
+    "brief": "Tiny: dashboard of recorded stocks; structure studied from the public Portseido page, project tokens kept"
+  },
+  {
+    "date": "2026-12-04",
+    "macrostructure": "Workbench (chat left, flow map right)",
+    "theme": "studied-DNA",
+    "enrichment": "none",
+    "brief": "Tiny: audit pass to remove AI tells (bloom canvas, gradient band, card-in-card, side stripes, badge on every row) and a data-flow map"
+  },
+  {
     "date": "2026-12-03",
     "macrostructure": "app hub of cards on a tinted canvas",
     "theme": "studied-DNA",

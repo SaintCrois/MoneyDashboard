@@ -43,6 +43,10 @@ def test_a_redirect_to_a_private_address_is_refused(monkeypatch):
 
 def test_editing_is_off_unless_the_team_turns_it_on(monkeypatch):
     monkeypatch.delenv(sources.EDIT_ENV, raising=False)
+    monkeypatch.delenv("TEAM_MODE", raising=False)
     assert editable() is False
-    monkeypatch.setenv(sources.EDIT_ENV, "1")
+    monkeypatch.setenv(sources.EDIT_ENV, "1")      # the earlier name still works
+    assert editable() is True
+    monkeypatch.delenv(sources.EDIT_ENV)
+    monkeypatch.setenv("TEAM_MODE", "1")
     assert editable() is True

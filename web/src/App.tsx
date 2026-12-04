@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Bell, Briefcase, ListChecks, MessageCircle, Monitor, Newspaper, NotebookPen, Settings, Smartphone } from "lucide-react";
+import { Bell, Briefcase, LayoutDashboard, ListChecks, MessageCircle, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
 import { type Level } from "./api";
 import { useRoute, useStored } from "./hooks";
 import { HoldingsPage } from "./pages/Holdings";
@@ -16,7 +16,7 @@ const DEFAULT_HOLDINGS = ["PTT", "KBANK", "IVL", "CPALL"];
 // The bottom dock on narrow screens shows the first five; the rest are linked from the "ระบบ" page.
 const NAV = [
   { key: "", label: "ไทนี่", icon: MessageCircle },
-  { key: "notes", label: "ที่จดไว้", icon: NotebookPen },
+  { key: "notes", label: "ภาพรวม", icon: LayoutDashboard },
   { key: "how", label: "ระบบ", icon: ListChecks },
   { key: "holdings", label: "หุ้นที่ถือ", icon: Briefcase },
   { key: "news", label: "ข่าววันนี้", icon: Newspaper },

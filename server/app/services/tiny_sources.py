@@ -1,25 +1,28 @@
 """News feeds a team member adds from the web page, and safe checks on a feed address.
 
 Adding a feed makes this server fetch an address somebody typed. That is only
-allowed when ``TINY_SOURCES_EDITABLE`` is set, which the team does on its own
+allowed in team mode (see ``app.team_mode``), which the team turns on for its own
 machines. The public demo stays read-only: visitors can still choose which
 outlets a check uses, because that choice lives in their own browser.
+
+Known limit of the address check: the host name is resolved once for the check
+and again by the fetch, so a name that changes its answer in between is not
+caught. That is acceptable only because fetching is limited to team mode.
 """
 
 import ipaddress
-import os
 import socket
 from typing import List, Optional
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.models.tiny_news_source import TinyNewsSource
 from app.services.news_service import REQUEST_HEADERS, _parse_rss_feed
 from app.services.news_sources import NewsSource
+from app.team_mode import OLD_TEAM_ENV as EDIT_ENV, team_mode
 
-EDIT_ENV = "TINY_SOURCES_EDITABLE"
 MAX_CUSTOM = 10
 MAX_BYTES = 2_000_000
 TIMEOUT_SECONDS = 10
@@ -32,7 +35,7 @@ class FeedProblem(ValueError):
 
 
 def editable() -> bool:
-    return os.getenv(EDIT_ENV, "").strip().lower() in ("1", "true", "yes")
+    return team_mode()
 
 
 def check_address(url: str) -> str:
@@ -91,22 +94,9 @@ def preview(url: str) -> dict:
     }
 
 
-def _ensure_table(db: Session) -> None:
-    db.execute(text(
-        "CREATE TABLE IF NOT EXISTS tiny_news_sources ("
-        "name TEXT PRIMARY KEY, url TEXT NOT NULL, added_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-    ))
-    db.commit()
-
-
 def custom_sources(db: Session) -> List[NewsSource]:
-    try:
-        _ensure_table(db)
-        rows = db.execute(text("SELECT name, url FROM tiny_news_sources ORDER BY added_at")).all()
-    except Exception:
-        db.rollback()
-        return []
-    return [NewsSource(name=name, url=url, notes="เพิ่มจากหน้าเว็บ") for name, url in rows]
+    rows = db.query(TinyNewsSource).order_by(TinyNewsSource.added_at, TinyNewsSource.name).all()
+    return [NewsSource(name=row.name, url=row.url, notes="เพิ่มจากหน้าเว็บ") for row in rows]
 
 
 def add_custom(db: Session, name: str, url: str, taken_names: set) -> dict:
@@ -119,14 +109,13 @@ def add_custom(db: Session, name: str, url: str, taken_names: set) -> dict:
     if len(existing) >= MAX_CUSTOM:
         raise FeedProblem(f"เพิ่มได้ไม่เกิน {MAX_CUSTOM} แหล่ง")
     found = preview(url)                      # also runs the address checks
-    db.execute(text("INSERT INTO tiny_news_sources (name, url) VALUES (:name, :url)"), {"name": name, "url": url.strip()})
+    db.add(TinyNewsSource(name=name, url=url.strip()))
     db.commit()
     return found
 
 
 def remove_custom(db: Session, name: str) -> bool:
-    _ensure_table(db)
-    removed = db.execute(text("DELETE FROM tiny_news_sources WHERE name = :name"), {"name": name}).rowcount
+    removed = db.query(TinyNewsSource).filter(TinyNewsSource.name == name).delete()
     db.commit()
     return bool(removed)
 

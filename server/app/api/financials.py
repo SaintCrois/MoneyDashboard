@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.team_mode import require_team_mode
 from app.models.company import Company
 from app.models.financial_data import FinancialData
 from app.schemas.financial import FinancialAnalysisOut, FinancialDataCreate, FinancialDataOut
@@ -36,6 +37,7 @@ def list_company_financials(company_id: int, db: Session = Depends(get_db)):
 
 @router.post(
     "/companies/{company_id}/financials",
+    dependencies=[Depends(require_team_mode)],
     response_model=FinancialDataOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -73,7 +75,7 @@ def get_company_financial_analysis(company_id: int, db: Session = Depends(get_db
     )
 
 
-@router.post("/companies/{company_id}/financials/import")
+@router.post("/companies/{company_id}/financials/import", dependencies=[Depends(require_team_mode)])
 async def import_company_financials(
     company_id: int,
     file: UploadFile = File(...),

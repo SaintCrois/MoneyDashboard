@@ -1,21 +1,23 @@
-/* Hallmark · genre: playful (soft end) · macrostructure: app hub of cards on a tinted canvas · nav: icon rail (wide) and bottom dock (narrow) · footer: none
+/* Hallmark · genre: playful (soft end) · macrostructure: workbench (chat left, flow map right) on flat paper · nav: icon rail (wide) and bottom dock (narrow) · footer: none
  * theme: studied-DNA (source: the owner's own HW Lab Web design.md, itself studied from a ServiceNow screenshot he supplied)
  * paper oklch(97.4% 0.008 20) · accent oklch(50% 0.17 18) Tiny crimson · ink oklch(27% 0.045 290) Tiny navy
  * display and body: Prompt (Latin and Thai drawn together) · studied: yes · DNA-source: user-owned system
  * pre-emit critique: P4 H4 E4 S4 R4 V3
+ * audit pass 2026-12-04, at the owner's request to remove AI tells. Dropped from the studied DNA: the bloom canvas,
+ *   the gradient night band, translucent cards, the soft wide shadow. Kept: palette, Prompt, rounded cards, pill buttons.
+ *   Also fixed: card-in-card, side-stripe cards, a badge on every row, filled number badges.
+ * contrast: pass (40-41) · tokens: pass (48) · icons: pass (30, Lucide only) · mobile: checked at the app's phone width
  */
 :root {
   /* Tiny's two colours, measured from the mascot drawing (#b8323f, #2f2b45) */
   --color-tiny-crimson: oklch(50% 0.17 18);
   --color-tiny-navy: oklch(27% 0.045 290);
 
-  /* Canvas: near-white paper with one pale bloom of each Tiny colour */
+  /* Canvas: flat near-white paper, tinted toward Tiny crimson */
   --color-paper: oklch(97.4% 0.008 20);
-  --color-bloom-crimson: oklch(90% 0.055 18);
-  --color-bloom-navy: oklch(89% 0.045 285);
 
   /* Surfaces */
-  --color-card: oklch(99.4% 0.003 20 / 0.8);
+  --color-card: oklch(99.4% 0.003 20);
   --color-surface: oklch(99.4% 0.003 20);
   --color-track: oklch(93.5% 0.014 290);
   --color-hover: oklch(96% 0.012 290);
@@ -23,7 +25,7 @@
 
   /* Lines */
   --color-rule: oklch(90% 0.012 290);
-  --color-card-edge: oklch(99.4% 0.003 20);
+  --color-card-edge: oklch(90% 0.012 290);
   --color-rule-2: oklch(60% 0.03 290);
 
   /* Text */
@@ -44,6 +46,12 @@
   --color-me-ink: oklch(98% 0.005 290);
   --color-thread: oklch(95.5% 0.014 290);
 
+  /* The chat thread only: a messaging-app green, the user's bubbles in a brighter green */
+  --color-chat-bg: oklch(90% 0.05 150);
+  --color-chat-me: oklch(86% 0.16 140);
+  --color-chat-me-ink: oklch(24% 0.05 150);
+  --color-chat-time: oklch(40% 0.045 150);
+
   /* Evidence states: what the data shows, never what to do */
   --color-ok-soft: oklch(94.5% 0.035 155);
   --color-ok-ink: oklch(36% 0.09 155);
@@ -59,21 +67,30 @@
   --color-part-group: oklch(48% 0.09 285);
   --color-part-company: var(--color-tiny-crimson);
 
+  /* Dashboard table: cells tinted by how far a figure is from zero */
+  --color-heat-down: oklch(72% 0.13 22);
+  --color-heat-up: oklch(74% 0.11 155);
+  --color-down-ink: oklch(44% 0.16 20);
+  --color-up-ink: oklch(40% 0.1 155);
+
+  /* One colour per data source, shared by the flow map and the "ที่มา" lines on the card. */
+  --color-src-prices: oklch(52% 0.13 255);
+  --color-src-sectors: oklch(55% 0.09 195);
+  --color-src-note: oklch(62% 0.13 75);
+  --color-src-news: var(--color-tiny-crimson);
+
   /* Night band on the first screen only */
   --color-night: oklch(24% 0.05 290);
-  --color-night-bloom-crimson: oklch(42% 0.15 18 / 0.75);
-  --color-night-bloom-navy: oklch(45% 0.12 285 / 0.6);
   --color-on-night: oklch(98% 0.005 290);
   --color-on-night-2: oklch(87% 0.02 290);
-  --color-glass: oklch(100% 0 0 / 0.08);
-  --color-glass-rim: oklch(100% 0 0 / 0.18);
+  --color-on-night-rule: oklch(98% 0.005 290 / 0.28);
   --color-spark: oklch(80% 0.11 20);
 
   --color-focus: oklch(52% 0.2 18);
   --color-shadow: oklch(27% 0.045 290 / 0.07);
   --color-shadow-2: oklch(27% 0.045 290 / 0.04);
 
-  --shadow-soft: 0 1px 2px var(--color-shadow-2), 0 10px 28px var(--color-shadow);
+  --shadow-soft: 0 1px 2px var(--color-shadow-2);
 
   /* Type: one family for display and body */
   --font-display: "Prompt", ui-sans-serif, system-ui, sans-serif;
@@ -132,16 +149,10 @@
   --font: var(--font-body);
 }
 
-/* The canvas: two pale blooms on paper, behind every page. */
+/* The canvas: flat paper behind every page. */
 .stage,
 .app {
   background-color: var(--color-paper);
-}
-
-.app {
-  background-image:
-    radial-gradient(60rem 40rem at 0% 0%, var(--color-bloom-navy), transparent 70%),
-    radial-gradient(52rem 38rem at 100% 100%, var(--color-bloom-crimson), transparent 70%);
 }
 
 /* Five items in the bottom dock now that Tiny's pages lead. */

@@ -2,22 +2,35 @@
 
 Two jobs:
 
-1. ``read_news``: say how each news item relates to each reason the user recorded.
+1. ``read_news``: say how each news item relates to each reason the user recorded, and for
+   each reason give a short summary of the news and the model's own view of where the
+   business stands against that reason. The view is about the business, never the share price.
 2. ``match_reason``: say which checkable option a reason the user typed corresponds to.
 
 Nothing a model writes reaches the screen before these checks:
 
 - ids and labels must come from the lists that were sent to it;
 - a sentence may not contain a number that is not in the news item it explains;
-- a sentence may not tell the user to buy, sell or hold.
+- a sentence may not tell the user to buy, sell or hold;
+- a sentence may not forecast the share price;
+- a sentence may not contain letters from a script other than Thai or Latin.
+
+News text comes from outside and may itself contain instructions aimed at a
+model. The checks above limit what such text can put on the screen; they do not
+make the model's reading correct, which is why every sentence sits next to the
+link to the original article.
 
 The model is any callable ``(system, user, schema) -> (data, usage)``, so the
 checks are tested without a network and the provider can be swapped.
 """
 
 import json
+import logging
 import os
 import re
+import threading
+import time
+from collections import deque
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
@@ -29,7 +42,51 @@ RELATIONS = {
 }
 MAX_ARTICLES = 12
 MAX_WHY = 300
+MAX_VIEW = 500
+# How the news as a whole bears on one reason, in the model's reading.
+LEANS = {
+    "supports": "ข่าวโดยรวมไปทางเดียวกับเหตุผล",
+    "contradicts": "ข่าวโดยรวมขัดกับเหตุผล",
+    "mixed": "ข่าวมีทั้งที่ไปทางเดียวกันและที่ขัด",
+    "unclear": "ข่าวยังไม่พอให้บอกได้",
+}
 ADVICE_WORDS = ("ควรซื้อ", "ควรขาย", "ควรถือ", "แนะนำให้ซื้อ", "แนะนำให้ขาย", "แนะนำให้ถือ", "น่าซื้อ", "น่าขาย")
+# The same advice in other wordings: "ควรจะขาย", "ไม่ควรถือต่อ", "แนะนำเข้าซื้อ", "ซื้อเพิ่ม", "ตัดขาดทุน", "cut loss".
+_ADVICE = re.compile(
+    r"(?:ควร|แนะนำ)(?:จะ|ให้|ที่จะ)?\s*(?:เข้า|ทยอย|รีบ)?\s*(?:ซื้อ|ขาย|ถือ)"
+    r"|ซื้อเพิ่ม|ขายทิ้ง|ถือต่อ|ตัดขาดทุน|cut\s*loss|\b(?:buy|sell|hold)\b",
+    re.IGNORECASE,
+)
+# Letters from a script other than Thai or Latin. A model sometimes slips one into a Thai
+# word (seen in the first real run: an Arabic letter inside a Thai place name).
+_OTHER_SCRIPT = re.compile(r"[^\u0000-\u024F\u0E00-\u0E7F\u2000-\u206F\u20A0-\u20CF]")
+# A forecast of the share price: "ราคาหุ้นน่าจะฟื้น", "หุ้นมีแนวโน้มลงต่อ", "เป้าราคา", "target price".
+# Only the share price counts. News about an energy company talks about the price of oil all
+# the time ("ราคาน้ำมันมีแนวโน้มสูงขึ้น"), and that is the business, not a forecast for the stock.
+_FORECAST = re.compile(
+    r"(?:ราคาหุ้น|ราคาของหุ้น|(?<!ถือ)หุ้น)[^\s]{0,14}(?:จะ|น่าจะ|มีแนวโน้ม|คาดว่า|อาจ)[^\s]{0,8}(?:ขึ้น|ลง|ปรับตัว|ฟื้น|ร่วง|พุ่ง|ดิ่ง)"
+    r"|ราคาเป้าหมาย|เป้าราคา|target\s*price",
+    re.IGNORECASE,
+)
+logger = logging.getLogger(__name__)
+
+
+def forecasts_price(sentence: str) -> bool:
+    """True when a sentence predicts where the share price will go."""
+    return bool(_FORECAST.search(sentence))
+
+
+def problem_in(sentence: str, source: str) -> Optional[str]:
+    """Why a sentence from the model may not be shown, or None when it passes every check."""
+    if invented_numbers(sentence, source):
+        return "มีตัวเลขที่ไม่ได้อยู่ในข่าว"
+    if gives_advice(sentence):
+        return "มีคำแนะนำให้ซื้อ ขาย หรือถือ"
+    if forecasts_price(sentence):
+        return "มีการคาดการณ์ราคาหุ้น"
+    if _OTHER_SCRIPT.search(sentence):
+        return "มีตัวอักษรที่ไม่ใช่ไทยหรืออังกฤษปนอยู่"
+    return None
 _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
@@ -38,6 +95,11 @@ Model = Callable[[str, str, dict], tuple]
 
 class ModelProblem(Exception):
     """The model could not be reached or did not answer in the agreed shape."""
+
+
+def gives_advice(sentence: str) -> bool:
+    """True when a sentence tells the reader to buy, sell or hold."""
+    return any(word in sentence for word in ADVICE_WORDS) or bool(_ADVICE.search(sentence))
 
 
 def numbers_in(text: str) -> set:
@@ -52,10 +114,15 @@ def invented_numbers(sentence: str, source: str) -> list:
 
 
 READ_SYSTEM = (
-    "คุณช่วยนักลงทุนมือใหม่อ่านข่าว หน้าที่มีอย่างเดียวคือบอกว่าข่าวแต่ละชิ้นเกี่ยวกับเหตุผลที่เขาจดไว้ตอนซื้อหุ้นยังไง "
-    "ใช้เฉพาะข้อความของข่าวที่ให้มา ห้ามเติมข้อเท็จจริงหรือตัวเลขที่ไม่มีในข่าว ห้ามคาดการณ์ราคา "
-    "ห้ามบอกว่าควรซื้อ ขาย หรือถือ ถ้าข่าวไม่พอให้ตัดสิน ให้ตอบ unclear "
-    "เขียนเหตุผลสั้น ๆ เป็นภาษาไทยไม่เกินสองประโยค"
+    "คุณช่วยนักลงทุนมือใหม่อ่านข่าวเทียบกับเหตุผลที่เขาจดไว้ตอนซื้อหุ้น มีงานสองอย่าง "
+    "งานแรก items: บอกว่าข่าวแต่ละชิ้นเกี่ยวกับเหตุผลแต่ละข้อยังไง เขียน why สั้น ๆ ไม่เกินสองประโยค "
+    "งานที่สอง overview: สำหรับเหตุผลแต่ละข้อที่มีข่าวเกี่ยวข้อง ให้เขียน summary สรุปว่าข่าวที่เกี่ยวกับข้อนั้นพูดถึงอะไร ไม่เกินสามประโยค "
+    "แล้วเขียน view เป็นความเห็นของคุณว่า เมื่อดูข่าวรวมกัน เรื่องของธุรกิจกำลังไปทางไหนเมื่อเทียบกับเหตุผลข้อนั้น "
+    "และยังขาดข้อมูลอะไรจึงจะมั่นใจได้ ไม่เกินสามประโยค แล้วเลือก lean เป็น supports, contradicts, mixed หรือ unclear "
+    "กติกา: ใช้เฉพาะข้อความของข่าวที่ให้มา ห้ามเติมข้อเท็จจริงหรือตัวเลขที่ไม่มีในข่าว "
+    "ความเห็นต้องเป็นเรื่องของธุรกิจและเหตุผลที่จด ไม่ใช่เรื่องราคาหุ้น ห้ามคาดการณ์ราคาหุ้น ห้ามบอกว่าควรซื้อ ขาย หรือถือ "
+    "ถ้าข่าวไม่พอให้ตัดสิน ให้ตอบ unclear และบอกตรง ๆ ว่าไม่พอ เขียนทุกอย่างเป็นภาษาไทย "
+    "ชื่อเฉพาะของต่างประเทศ เช่น ชื่อสถานที่ บริษัท หรือบุคคล ให้คงตัวสะกดภาษาอังกฤษตามที่อยู่ในข่าว ไม่ต้องทับศัพท์เป็นไทย"
 )
 READ_SCHEMA = {
     "type": "object",
@@ -72,9 +139,22 @@ READ_SCHEMA = {
                 },
                 "required": ["article_id", "reason_id", "relation", "why"],
             },
-        }
+        },
+        "overview": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "reason_id": {"type": "string"},
+                    "lean": {"type": "string", "enum": list(LEANS)},
+                    "summary": {"type": "string"},
+                    "view": {"type": "string"},
+                },
+                "required": ["reason_id", "lean", "summary", "view"],
+            },
+        },
     },
-    "required": ["items"],
+    "required": ["items", "overview"],
 }
 
 
@@ -84,11 +164,12 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
     ``reasons`` are dicts with ``id`` and ``text``. ``articles`` are dicts with
     ``id``, ``title``, ``summary``, ``source`` and ``published``. Returns what was
     kept, how many answers were dropped and why, and the model's token use.
+    ``overview`` holds, per reason, a summary of the news and the model's view.
     """
     articles = articles[:MAX_ARTICLES]
     if not reasons or not articles:
-        return {"connected": True, "model": getattr(model, "name", "model"), "items": [], "dropped": {},
-                "read": {"articles": len(articles), "reasons": len(reasons)}, "usage": {}}
+        return {"connected": True, "state": "nothing_to_read", "model": getattr(model, "name", "model"), "items": [],
+                "dropped": {}, "read": {"articles": len(articles), "reasons": len(reasons)}, "usage": {}}
     user = json.dumps({
         "reasons": [{"reason_id": r["id"], "text": r["text"]} for r in reasons],
         "news": [{"article_id": a["id"], "title": a.get("title") or "", "summary": a.get("summary") or "",
@@ -96,9 +177,10 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
     }, ensure_ascii=False)
     try:
         data, usage = model(READ_SYSTEM, user, READ_SCHEMA)
-    except Exception as exc:  # the check must still return its code-computed parts
+    except Exception:  # the check must still return its code-computed parts
+        logger.warning("Tiny AI step failed; the check is returned from code alone", exc_info=True)
         return {"connected": True, "model": getattr(model, "name", "model"), "items": [], "dropped": {},
-                "read": {"articles": len(articles), "reasons": len(reasons)}, "usage": {},
+                "read": {"articles": len(articles), "reasons": len(reasons)}, "usage": {}, "state": "failed",
                 "error": "AI ตอบไม่สำเร็จ ผลในการ์ดนี้จึงมาจากโค้ดอย่างเดียว"}
 
     by_id = {a["id"]: a for a in articles}
@@ -114,12 +196,9 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
             drop("อ้างถึงข่าวหรือเหตุผลที่ไม่ได้ส่งให้")
             continue
         why = " ".join(str(item.get("why") or "").split())[:MAX_WHY]
-        source_text = f"{article.get('title') or ''} {article.get('summary') or ''}"
-        if invented_numbers(why, source_text):
-            drop("มีตัวเลขที่ไม่ได้อยู่ในข่าว")
-            continue
-        if any(word in why for word in ADVICE_WORDS):
-            drop("มีคำแนะนำให้ซื้อ ขาย หรือถือ")
+        problem = problem_in(why, f"{article.get('title') or ''} {article.get('summary') or ''}")
+        if problem:
+            drop(problem)
             continue
         pair = (article["id"], item["reason_id"])
         if pair in seen or item["relation"] == "unrelated":
@@ -129,7 +208,30 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
                      "relation_label": RELATIONS[item["relation"]], "why": why,
                      "title": article.get("title"), "source": article.get("source"), "url": article.get("url"),
                      "published": (article.get("published") or "")[:10]})
-    return {"connected": True, "model": getattr(model, "name", "model"), "items": kept, "dropped": dropped,
+    # The view of each reason is checked against every news text that was sent, and is kept
+    # only when at least one checked item ties a news article to that reason.
+    everything = " ".join(f"{a.get('title') or ''} {a.get('summary') or ''}" for a in articles)
+    overview, done = [], set()
+    for entry in (data or {}).get("overview", []) if isinstance(data, dict) else []:
+        if not isinstance(entry, dict) or entry.get("reason_id") not in reason_ids or entry.get("lean") not in LEANS:
+            drop("อ้างถึงข่าวหรือเหตุผลที่ไม่ได้ส่งให้")
+            continue
+        if entry["reason_id"] in done:
+            continue
+        summary = " ".join(str(entry.get("summary") or "").split())[:MAX_VIEW]
+        view = " ".join(str(entry.get("view") or "").split())[:MAX_VIEW]
+        based_on = sum(1 for item in kept if item["reason_id"] == entry["reason_id"])
+        if not summary or not view or based_on == 0:
+            continue
+        problem = problem_in(f"{summary} {view}", everything)
+        if problem:
+            drop(problem)
+            continue
+        done.add(entry["reason_id"])
+        overview.append({"reason_id": entry["reason_id"], "lean": entry["lean"], "lean_label": LEANS[entry["lean"]],
+                         "summary": summary, "view": view, "based_on": based_on})
+    return {"connected": True, "state": "called", "model": getattr(model, "name", "model"), "items": kept,
+            "overview": overview, "dropped": dropped,
             "read": {"articles": len(articles), "reasons": len(reasons)}, "usage": usage or {}}
 
 
@@ -155,6 +257,7 @@ def match_reason(text: str, options: list, model: Model) -> list:
     try:
         data, _ = model(MATCH_SYSTEM, user, MATCH_SCHEMA)
     except Exception:
+        logger.warning("Tiny AI could not match a typed reason", exc_info=True)
         return []
     picked = data.get("option_ids", []) if isinstance(data, dict) else []
     return list(dict.fromkeys(i for i in picked if i in allowed))[:2]
@@ -166,6 +269,43 @@ def match_reason(text: str, options: list, model: Model) -> list:
 GEMINI_BASE = "https://generativelanguage.googleapis.com"
 GEMINI_PATH = "/v1beta/models/{model}:generateContent"
 GEMINI_TIMEOUT = 25
+# The page is public and has no sign-in, so the number of model calls this process may
+# make in a minute is capped. Past the cap a check still returns everything code computed.
+CALLS_PER_MINUTE_ENV = "GEMINI_MAX_CALLS_PER_MINUTE"
+DEFAULT_CALLS_PER_MINUTE = 20
+_recent_calls: deque = deque()
+_calls_lock = threading.Lock()
+
+
+def _take_call_slot(now: Optional[float] = None) -> bool:
+    """Count one model call. False when this minute's allowance is already used."""
+    try:
+        allowed = int(os.getenv(CALLS_PER_MINUTE_ENV, "") or DEFAULT_CALLS_PER_MINUTE)
+    except ValueError:
+        allowed = DEFAULT_CALLS_PER_MINUTE
+    now = time.monotonic() if now is None else now
+    with _calls_lock:
+        while _recent_calls and now - _recent_calls[0] >= 60:
+            _recent_calls.popleft()
+        if len(_recent_calls) >= allowed:
+            return False
+        _recent_calls.append(now)
+        return True
+
+
+def _gemini_schema(schema: dict) -> dict:
+    """The same schema with type names in capitals, the spelling Gemini's REST call documents."""
+    out = {}
+    for key, value in schema.items():
+        if key == "type" and isinstance(value, str):
+            out[key] = value.upper()
+        elif key == "properties":
+            out[key] = {name: _gemini_schema(sub) for name, sub in value.items()}
+        elif isinstance(value, dict):
+            out[key] = _gemini_schema(value)
+        else:
+            out[key] = value
+    return out
 
 
 def gemini_from_env() -> Optional[Model]:
@@ -178,10 +318,13 @@ def gemini_from_env() -> Optional[Model]:
         return None
 
     def call(system: str, user: str, schema: dict) -> tuple:
+        if not _take_call_slot():
+            raise ModelProblem("The per-minute allowance of model calls is used up")
         body = json.dumps({
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": schema},
+            "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                 "responseSchema": _gemini_schema(schema)},
         }).encode("utf-8")
         base = os.getenv("GEMINI_BASE_URL", "").strip().rstrip("/") or GEMINI_BASE
         request = Request(base + GEMINI_PATH.format(model=name), data=body, method="POST",
@@ -200,5 +343,6 @@ def gemini_from_env() -> Optional[Model]:
     return call
 
 
-__all__ = ["RELATIONS", "read_news", "match_reason", "numbers_in", "invented_numbers", "gemini_from_env",
-           "ModelProblem", "MAX_ARTICLES"]
+__all__ = ["LEANS", "RELATIONS", "read_news", "match_reason", "numbers_in", "invented_numbers", "gives_advice",
+           "forecasts_price", "problem_in",
+           "gemini_from_env", "ModelProblem", "MAX_ARTICLES"]

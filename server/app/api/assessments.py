@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.team_mode import require_team_mode
 from app.models.company import Company
 from app.models.event import Event
 from app.models.impact_assessment import ImpactAssessment
@@ -85,7 +86,7 @@ def get_assessment_by_id(assessment_id: int, db: Session = Depends(get_db)):
     return _assessment_to_out(assessment, db)
 
 
-@router.post("/assessments/generate", response_model=List[ImpactAssessmentOut], status_code=status.HTTP_201_CREATED)
+@router.post("/assessments/generate", response_model=List[ImpactAssessmentOut], status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_team_mode)])
 def generate_assessment_endpoint(
     payload: AssessmentGenerateRequest,
     db: Session = Depends(get_db),

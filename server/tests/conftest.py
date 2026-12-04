@@ -21,9 +21,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dotenv import load_dotenv  # noqa: E402
 
+# Tests always run on the made-up prices shipped with the repository, never on the
+# organiser's file: an empty value here wins over whatever .env points to.
+os.environ["SET100_EOD_CSV"] = ""
+
 load_dotenv()
 
+# The suite exercises endpoints that change stored data; those need team mode.
+os.environ.setdefault("TEAM_MODE", "1")
+
 from app.database import Base, engine, SessionLocal  # noqa: E402
+import app.models  # noqa: E402,F401  (registers every model before create_all)
 
 # Create all tables once for the test session. Idempotent: never drops or
 # deletes existing tables or data.

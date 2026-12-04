@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.team_mode import require_team_mode
 from app.models.industry import Industry
 from app.schemas.industry import IndustryCreate, IndustryOut
 
@@ -26,7 +27,7 @@ def list_industries(db: Session = Depends(get_db)):
     ]
 
 
-@router.post("/industries", response_model=IndustryOut, status_code=status.HTTP_201_CREATED)
+@router.post("/industries", response_model=IndustryOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_team_mode)])
 def create_industry(industry_in: IndustryCreate, db: Session = Depends(get_db)):
     """Create an industry. Prevents duplicate industry names."""
     existing = db.query(Industry).filter(Industry.name == industry_in.name).first()

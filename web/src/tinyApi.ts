@@ -10,6 +10,8 @@ export interface DemoStock {
 
 export interface Demo {
   data_mode: "mock" | "real";
+  /** First and last day with prices in the data in use. */
+  price_days: { first: string | null; last: string | null };
   stocks: DemoStock[];
   how_picked: string;
   simulated: string[];
@@ -82,19 +84,60 @@ export interface AiItem {
   published: string;
 }
 
+/** The model's reading of all the news about one recorded reason, after the checks. */
+export interface AiOverview {
+  reason_id: string;
+  lean: "supports" | "contradicts" | "mixed" | "unclear";
+  lean_label: string;
+  /** What the news say. */
+  summary: string;
+  /** The model's own view of where the business stands against the reason. Never about the share price. */
+  view: string;
+  /** How many checked news items this rests on. */
+  based_on: number;
+}
+
 export interface AiRead {
   connected: boolean;
+  overview?: AiOverview[];
+  /** What happened at the AI step of this check. "called" and "stored" are the two cases where a model's reading is shown. */
+  state?: "off" | "nothing_to_read" | "locked" | "stored" | "called" | "limit" | "failed";
   model?: string;
   items?: AiItem[];
   dropped?: Record<string, number>;
   read?: { articles: number; reasons: number };
   error?: string;
+  /** True when the model was not used because nobody asked for the AI reading of this check. */
+  locked?: boolean;
+  /** With `locked`: whether asking takes the team's code on this server. */
+  needs_code?: boolean;
+  note?: string;
+  /** True when this is a reading the model made earlier; no new call was made. */
+  stored?: boolean;
+  read_on?: string | null;
 }
 
-export interface MovePart {
-  key: "market" | "group" | "company";
+/** Whether the model is set up, and what asking for an AI reading takes on this server. */
+export interface AiSession {
+  ai_connected: boolean;
+  code_required: boolean;
+  /** False when a code is required but none is set, so nobody can ask for AI here. */
+  can_ask: boolean;
+}
+
+/** One bar of the comparison: the stock, its same-sector peers, or the market. */
+export interface CompareBar {
+  key: "stock" | "peers" | "market";
   label: string;
   pct: number;
+}
+
+/** How far the stock moved from the peers or the market, in percentage points, already worded. */
+export interface CompareGap {
+  key: "peers" | "market";
+  label: string;
+  points: number;
+  text: string;
 }
 
 export interface TraceStep {
@@ -126,8 +169,11 @@ export interface CheckResult {
     }[];
     market: {
       stock_pct: number;
-      parts: MovePart[];
+      bars: CompareBar[];
+      gaps: CompareGap[];
       explain: string;
+      /** Why this is a comparison and not an explanation of the cause. */
+      caution: string;
       how_calculated: string;
       method: string;
       group: { code: string; name: string; peers: string[]; method: string } | null;
@@ -163,7 +209,13 @@ export interface Inventory {
     sectors: { sectors: { code: string; name: string; stocks: number }[]; source: string | null; read_on: string | null };
     companies: number;
   };
-  ai: { connected: boolean; model: string | null; note: string };
+  ai: {
+    connected: boolean;
+    model: string | null;
+    note: string;
+    code_required?: boolean;
+    usage_today?: { calls: number; input_tokens: number; output_tokens: number; daily_limit: number };
+  };
   storage: string;
 }
 
@@ -192,6 +244,36 @@ export interface PullResult {
   sources: { name: string; ingested: number; skipped: number; parsed: number; status: string; error: string | null }[];
 }
 
+/** One recorded purchase on the dashboard, as of the last day with prices. */
+export interface OverviewHolding {
+  id: string;
+  ticker: string;
+  name: string;
+  bought_on: string;
+  threshold: number;
+  period: { start: string; end: string };
+  days_held: number;
+  change_pct: number;
+  hit: boolean;
+  /** The first day the stock was down by the user's level or more, or null when it never was. */
+  crossed_on: string | null;
+  bars: CompareBar[];
+  gaps: CompareGap[];
+  reasons: { id: string; text: string; kind: string; status: ReasonStatus; status_label: string }[];
+  news: { in_period: number; named: number; related: number; latest: NewsRef[] };
+  /** Returns since the first day, in percent, at the same sampled days. */
+  series: { days: string[]; stock: number[]; market: (number | null)[]; peers: (number | null)[] | null };
+}
+
+export interface Overview {
+  as_of: string;
+  data_mode: "mock" | "real";
+  totals: { holdings: number; hit: number; changed_reasons: number; related_news: number };
+  holdings: (OverviewHolding | { id: string; ticker: string; bought_on: string; threshold: number; error: string })[];
+  feed: (NewsRef & { tickers: string[] })[];
+  note: string;
+}
+
 /** A reason the user recorded: an option from the list, or text they typed. */
 export interface NotedReason {
   id: string;
@@ -212,13 +294,44 @@ export interface Note {
   seconds: number;
 }
 
+/** A refused or failed call. `status` is the HTTP status, or 0 when the server could not be reached. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/** True when a value read back from browser storage still has the shape of a note. */
+export function isNote(value: unknown): value is Note {
+  const note = value as Partial<Note> | null;
+  return (
+    !!note &&
+    typeof note.id === "string" &&
+    typeof note.ticker === "string" &&
+    typeof note.bought_on === "string" &&
+    typeof note.threshold === "number" &&
+    Array.isArray(note.reasons) &&
+    note.reasons.every((r) => !!r && typeof r.id === "string" && typeof r.text === "string")
+  );
+}
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     // The backend explains a refusal in plain words; pass that on to the screen.
     const detail = await res.json().then((body) => body?.detail, () => null);
-    throw new Error(typeof detail === "string" ? detail : String(res.status));
+    throw new ApiError(typeof detail === "string" ? detail : String(res.status), res.status);
   }
   return res.json() as Promise<T>;
+}
+
+/** What to tell the user when a check did not come back. 404 is the backend saying it has no prices there. */
+export function checkProblem(error: unknown): string {
+  return error instanceof ApiError && error.status === 404
+    ? "ไทนี่หาราคาของช่วงนี้ไม่เจอ ลองเลือกวันอื่น"
+    : "ไทนี่เช็กไม่สำเร็จ ลองอีกครั้ง";
 }
 
 const post = (path: string, body: unknown) =>
@@ -232,7 +345,16 @@ export const tinyApi = {
       json<{ ticker: string; company: string; reasons: ReasonOption[] }>(r),
     ),
   /** `outlets` limits the news to the sources the visitor chose; null uses every source. */
-  check: (note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold">, asOf: string, outlets: string[] | null = null) =>
+  /**
+   * `aiCode` is given only when the person asked for the AI reading of this check; it is the
+   * team's code they typed for this one request. Without it the check runs on code alone.
+   */
+  check: (
+    note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold">,
+    asOf: string,
+    outlets: string[] | null = null,
+    aiCode?: string,
+  ) =>
     post("/api/tiny/check", {
       ticker: note.ticker,
       bought_on: note.bought_on,
@@ -240,7 +362,20 @@ export const tinyApi = {
       reason_ids: note.reasons.map((r) => r.id),
       drop_threshold_pct: note.threshold,
       outlets,
+      ...(aiCode === undefined ? {} : { ai_code: aiCode }),
     }).then((r) => json<CheckResult>(r)),
+  /** Every recorded purchase side by side. Code only: this never asks for the AI reading. */
+  overview: (notes: Pick<Note, "id" | "ticker" | "bought_on" | "reasons" | "threshold">[], outlets: string[] | null = null) =>
+    post("/api/tiny/overview", {
+      holdings: notes.slice(0, 30).map((note) => ({
+        id: note.id,
+        ticker: note.ticker,
+        bought_on: note.bought_on,
+        threshold: note.threshold,
+        reason_ids: note.reasons.map((r) => r.id),
+      })),
+      outlets,
+    }).then((r) => json<Overview>(r)),
   sources: () => fetch("/api/tiny/sources").then((r) => json<{ editable: boolean; sources: SourceRow[] }>(r)),
   previewSource: (url: string) => post("/api/tiny/sources/preview", { url }).then((r) => json<FeedPreview>(r)),
   addSource: (name: string, url: string) => post("/api/tiny/sources", { name, url }).then((r) => json<FeedPreview & { name: string }>(r)),
@@ -248,25 +383,32 @@ export const tinyApi = {
     fetch(`/api/tiny/sources/${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) => json<{ removed: string }>(r)),
   addNews: (row: NewsRow) => post("/api/tiny/news", row).then((r) => json<ImportResult>(r)),
   importNews: (csv: string) => post("/api/tiny/news/import", { csv }).then((r) => json<ImportResult>(r)),
+  session: () => fetch("/api/tiny/session").then((r) => json<AiSession>(r)),
   pullSources: (names: string[]) => post("/api/tiny/sources/pull", { names }).then((r) => json<PullResult>(r)),
 };
 
+/** Today as "2026-12-04" on this device's clock, for the upper bound of a date field. */
+export function todayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 const MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
-/** "2025-02-05" -> "5 ก.พ. 68" (Buddhist year, two digits). */
+/** "2026-01-05" -> "5 ม.ค. 69" (Buddhist year, two digits). */
 export function thaiDate(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
   if (!y || !m || !d) return iso;
   return `${d} ${MONTHS[m - 1]} ${String((y + 543) % 100).padStart(2, "0")}`;
 }
 
-/** "-52.0%" with an explicit sign, one decimal. */
+/** "-30.0%" with an explicit sign, one decimal. */
 export function signedPct(value: number): string {
   const rounded = Math.round(value * 10) / 10;
   return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)}%`;
 }
 
-/** "ลง 52.0%" or "ขึ้น 3.1%", for sentences. */
+/** "ลง 30.0%" or "ขึ้น 3.1%", for sentences. */
 export function movedPct(value: number): string {
   return `${value < 0 ? "ลง" : "ขึ้น"} ${Math.abs(value).toFixed(1)}%`;
 }
