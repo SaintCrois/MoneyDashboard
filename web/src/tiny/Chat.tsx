@@ -563,6 +563,13 @@ export function Chat({
                 : "เลือกหุ้นทีละตัว หรือส่งรูปหน้าพอร์ตจากแอปโบรกเกอร์ ไทนี่จะอ่านให้ว่าถืออะไรอยู่"
             }
           />
+          {/* The portfolio itself is on the dashboard; from the chat it is one press away. */}
+          {portfolio ? (
+            <>
+              {" "}
+              <a href="#/notes">ดูพอร์ตที่ส่งไว้</a>
+            </>
+          ) : null}
         </p>
       </div>
     );
@@ -939,7 +946,7 @@ export function Chat({
                 <div className="tn-bubble tn-bubble-port">
                   <PortfolioList rows={rows} />
                   <span className="tn-sub">
-                    <Phrases text={`เงินที่อยู่ในหุ้นที่มีเหตุผลจดไว้แล้ว ${moneyWithReasons(rows)}% ของพอร์ต`} />
+                    <Phrases text={moneyWithReasons(rows) ? `เงินที่อยู่ในหุ้นที่มีเหตุผลจดไว้แล้ว ${moneyWithReasons(rows)}% ของพอร์ต` : "ยังไม่มีตัวไหนที่จดเหตุผลไว้"} />
                   </span>
                 </div>
                 {time}

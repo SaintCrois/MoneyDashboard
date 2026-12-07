@@ -223,6 +223,40 @@ function Heat({ value, points = false }: { value: number | null; points?: boolea
   );
 }
 
+/** The portfolio the user sent as a picture: what they hold, how the money is split, and which holdings have a reason. */
+function PortfolioPanel({ portfolio, notes, onRemove }: { portfolio: Portfolio | null; notes: Note[]; onRemove: () => void }) {
+  const held = portfolioRows(portfolio, notes);
+  if (!held.length) return null;
+  const covered = moneyWithReasons(held);
+  return (
+    <section className="tn-panel tn-ov-port" aria-label="พอร์ตที่คุณส่งรูปมา">
+      <h2>พอร์ตที่คุณส่งรูปมา</h2>
+      <div className="tn-port-split">
+        <PortfolioList rows={held} />
+        <div className="tn-stack">
+          <p>
+            <Phrases text={covered ? `เงิน ${covered}% ของพอร์ต อยู่ในหุ้นที่คุณจดเหตุผลไว้แล้ว` : "ยังไม่ได้จดเหตุผล ของหุ้นตัวไหนในพอร์ต"} />
+          </p>
+          <p className="tn-fine">
+            <Phrases text="ตัวที่ยังไม่ได้จด" />{" "}
+            <span className="tn-ph">
+              จดได้ที่หน้า <a href="#/">ไทนี่</a>
+            </span>
+          </p>
+          <p className="tn-fine">
+            <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span> <Phrases text={SAMPLE_NOTE} />
+          </p>
+          <p className="tn-fine">
+            <button type="button" className="tn-linkbtn tn-linkbtn-first" onClick={onRemove}>
+              ลบพอร์ตนี้ออกจากเครื่อง
+            </button>
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: Note[]; setNotes: (notes: Note[]) => void }) {
   const [portfolio, setPortfolio] = useStored<Portfolio | null>(PORTFOLIO_KEY, null);
   // Notes are kept newest first, so the first record of each stock and purchase day is the latest one.
@@ -279,30 +313,49 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
     }
   }
 
+  // The portfolio does not depend on any stock being recorded, so every state of this page shows it.
+  const portfolioPanel = <PortfolioPanel portfolio={portfolio} notes={notes} onRemove={() => setPortfolio(null)} />;
+
   if (!notes.length) {
     return (
-      <div className="tn-panel tn-ov-empty">
-        <h2>ยังไม่ได้จดหุ้นตัวไหน</h2>
-        <p>หน้านี้จะรวมหุ้นทุกตัวที่จดไว้ให้ดูพร้อมกัน ว่าตั้งแต่ซื้อมาขยับเท่าไรเทียบกับตลาด ถึงระดับที่ตั้งไว้หรือยัง และมีข่าวอะไรที่เกี่ยวข้อง</p>
-        <div className="tn-row">
-          <a className="tn-btn tn-btn-primary" href="#/">
-            ไปจดเหตุผลแรก
-            <ArrowRight aria-hidden size={16} />
-          </a>
-          <button type="button" className="tn-btn tn-btn-ghost" disabled={filling} onClick={() => void addSamples()}>
-            <Plus aria-hidden size={16} />
-            {filling ? "กำลังใส่" : `ใส่หุ้นตัวอย่าง ${demo.stocks.length} ตัว`}
-          </button>
+      <>
+        {portfolioPanel}
+        <div className="tn-panel tn-ov-empty">
+          <h2>ยังไม่ได้จดหุ้นตัวไหน</h2>
+          <p>หน้านี้จะรวมหุ้นทุกตัวที่จดไว้ให้ดูพร้อมกัน ว่าตั้งแต่ซื้อมาขยับเท่าไรเทียบกับตลาด ถึงระดับที่ตั้งไว้หรือยัง และมีข่าวอะไรที่เกี่ยวข้อง</p>
+          <div className="tn-row">
+            <a className="tn-btn tn-btn-primary" href="#/">
+              ไปจดเหตุผลแรก
+              <ArrowRight aria-hidden size={16} />
+            </a>
+            <button type="button" className="tn-btn tn-btn-ghost" disabled={filling} onClick={() => void addSamples()}>
+              <Plus aria-hidden size={16} />
+              {filling ? "กำลังใส่" : `ใส่หุ้นตัวอย่าง ${demo.stocks.length} ตัว`}
+            </button>
+          </div>
         </div>
-      </div>
+      </>
     );
   }
-  if (state.status === "loading") return <p className="tn-hint">กำลังรวมข้อมูลของหุ้นที่จดไว้</p>;
-  if (!data) return <p className="tn-panel">รวมข้อมูลไม่สำเร็จ ลองเปิดหน้านี้ใหม่อีกครั้ง</p>;
+  if (state.status === "loading") {
+    return (
+      <>
+        {portfolioPanel}
+        <p className="tn-hint">กำลังรวมข้อมูลของหุ้นที่จดไว้</p>
+      </>
+    );
+  }
+  if (!data) {
+    return (
+      <>
+        {portfolioPanel}
+        <p className="tn-panel">รวมข้อมูลไม่สำเร็จ ลองเปิดหน้านี้ใหม่อีกครั้ง</p>
+      </>
+    );
+  }
 
   const failed = data.holdings.filter((h) => "error" in h);
   const shared = sharedReasons(notes);
-  const held = portfolioRows(portfolio, notes);
   // A real row to explain the "ต่างตลาด" column with: the one being looked at.
   const marketBar = current?.bars.find((bar) => bar.key === "market");
   const marketGap = current?.gaps.find((gap) => gap.key === "market");
@@ -330,33 +383,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
       <p className="tn-fine tn-ov-asof">
         ข้อมูลถึง {thaiDate(data.as_of)} <DataPill mode={data.data_mode} /> {data.note}
       </p>
-      {held.length ? (
-        <section className="tn-panel tn-ov-port" aria-label="พอร์ตที่คุณส่งรูปมา">
-          <h2>พอร์ตที่คุณส่งรูปมา</h2>
-          <div className="tn-port-split">
-            <PortfolioList rows={held} />
-            <div className="tn-stack">
-              <p>
-                <Phrases text={`เงิน ${moneyWithReasons(held)}% ของพอร์ต อยู่ในหุ้นที่คุณจดเหตุผลไว้แล้ว`} />
-              </p>
-              <p className="tn-fine">
-                <Phrases text="ตัวที่ยังไม่ได้จด" />{" "}
-                <span className="tn-ph">
-                  จดได้ที่หน้า <a href="#/">ไทนี่</a>
-                </span>
-              </p>
-              <p className="tn-fine">
-                <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span> <Phrases text={SAMPLE_NOTE} />
-              </p>
-              <p className="tn-fine">
-                <button type="button" className="tn-linkbtn tn-linkbtn-first" onClick={() => setPortfolio(null)}>
-                  ลบพอร์ตนี้ออกจากเครื่อง
-                </button>
-              </p>
-            </div>
-          </div>
-        </section>
-      ) : null}
+      {portfolioPanel}
       {shared.length ? (
         <section className="tn-panel tn-ov-shared" aria-label="เหตุผลที่หุ้นหลายตัวของคุณพึ่งร่วมกัน">
           <h2>เหตุผลที่หุ้นหลายตัวของคุณพึ่งร่วมกัน</h2>

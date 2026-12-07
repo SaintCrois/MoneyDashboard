@@ -541,6 +541,20 @@ describe("what the broker would see", () => {
     expect(screenText).toContain("ยังไม่ได้ส่งจริง");
   });
 
+  it("shows the portfolio on the dashboard before any stock has been recorded", async () => {
+    fakeBackend();
+    localStorage.setItem(PORTFOLIO_KEY, JSON.stringify({ source: "sample", at: "", items: [{ ticker: "AOT", name: "Airports of Thailand", amount: 40000 }] }));
+    render(<TinyNotesPage />);
+    expect(await screen.findByRole("heading", { name: "ยังไม่ได้จดหุ้นตัวไหน" })).toBeTruthy();
+    const panel = screen.getByRole("region", { name: "พอร์ตที่คุณส่งรูปมา" });
+    expect(panel.textContent).toContain("40,000 บาท");
+    expect(panel.textContent).toContain("ยังไม่ได้จดเหตุผล");
+    expect(panel.textContent).not.toContain("เงิน 0%");                  // no "0% has a reason" line when nothing is recorded
+    fireEvent.click(screen.getByRole("button", { name: "ลบพอร์ตนี้ออกจากเครื่อง" }));
+    expect(screen.queryByRole("region", { name: "พอร์ตที่คุณส่งรูปมา" })).toBeNull();
+    expect(localStorage.getItem(PORTFOLIO_KEY)).toBe("null");
+  });
+
   it("keeps the chat as it was left while another page is open, and clears it only on restart", async () => {
     fakeBackend();
     const goTo = (hash: string) =>

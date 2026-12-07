@@ -84,7 +84,13 @@ export function CustomerPortfolio() {
         <PortfolioList rows={rows} />
         <div className="tn-stack">
           <p>
-            <Phrases text={`เงิน ${moneyWithReasons(rows)}% ของพอร์ตนี้ อยู่ในหุ้นที่ลูกค้าจดเหตุผลไว้ อีก ${100 - moneyWithReasons(rows)}% ยังไม่มีเหตุผล`} />
+            <Phrases
+              text={
+                moneyWithReasons(rows)
+                  ? `เงิน ${moneyWithReasons(rows)}% ของพอร์ตนี้ อยู่ในหุ้นที่ลูกค้าจดเหตุผลไว้ อีก ${100 - moneyWithReasons(rows)}% ยังไม่มีเหตุผล`
+                  : "ลูกค้ายังไม่ได้จดเหตุผล ของหุ้นตัวไหนในพอร์ตนี้"
+              }
+            />
           </p>
           <p className="tn-fine">
             <Phrases text="ผู้แนะนำเห็นว่าลูกค้าถืออะไร หนักที่ตัวไหน และตัวไหนที่ลูกค้ายังบอกเหตุผลไม่ได้ ก่อนเริ่มคุย เมื่อรวมหลายพอร์ตแบบไม่ระบุตัว บริษัทเห็นว่าเงินของลูกค้าอยู่กับเรื่องอะไร ซึ่งเป็นข้อมูลประกอบการออกแบบสินค้า เช่น กองทุน ข้อนี้ยังเป็นสมมติฐานของทีม" />
