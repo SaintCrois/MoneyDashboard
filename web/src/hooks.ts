@@ -1,15 +1,43 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-/** State mirrored to localStorage, so holdings and settings survive a reload. */
+/** Sent on the window when a stored value is written, so other readers of the same key follow. */
+const STORED_CHANGED = "whymove:stored";
+let nextReader = 1;
+
+/**
+ * State mirrored to localStorage, so holdings and settings survive a reload.
+ * Every component that reads a key sees a write to it, from this tab or another one. The chat
+ * stays alive while other pages are open, so it must not keep an old copy of what they change.
+ */
 export function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
-  const [value, setValue] = useState<T>(() => {
+  const fallback = useRef(initial);
+  const reader = useRef(0);
+  if (!reader.current) reader.current = nextReader++;
+  const read = useCallback((): T => {
     try {
       const raw = localStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as T) : initial;
+      return raw ? (JSON.parse(raw) as T) : fallback.current;
     } catch {
-      return initial;
+      return fallback.current;
     }
-  });
+  }, [key]);
+  const [value, setValue] = useState<T>(read);
+  useEffect(() => {
+    const onWrite = (event: Event) => {
+      if (event instanceof StorageEvent) {
+        if (event.key === key || event.key === null) setValue(read());
+        return;
+      }
+      const { key: written, by } = (event as CustomEvent<{ key: string; by: number }>).detail;
+      if (written === key && by !== reader.current) setValue(read());
+    };
+    window.addEventListener(STORED_CHANGED, onWrite);
+    window.addEventListener("storage", onWrite);
+    return () => {
+      window.removeEventListener(STORED_CHANGED, onWrite);
+      window.removeEventListener("storage", onWrite);
+    };
+  }, [key, read]);
   const set = useCallback(
     (v: T) => {
       setValue(v);
@@ -17,7 +45,9 @@ export function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
         localStorage.setItem(key, JSON.stringify(v));
       } catch {
         /* storage unavailable: keep in memory only */
+        return;
       }
+      window.dispatchEvent(new CustomEvent(STORED_CHANGED, { detail: { key, by: reader.current } }));
     },
     [key],
   );

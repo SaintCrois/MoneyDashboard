@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bell, Building2, LayoutDashboard, ListChecks, MessageCircle, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
 import { type Level } from "./api";
 import { useRoute, useStored } from "./hooks";
@@ -78,7 +78,7 @@ export function App() {
     mainRef.current?.scrollTo({ top: 0 });
   }, [route.join("/")]);
 
-  let page;
+  let page: ReactNode = null;
   if (section === "stock" && route[1]) {
     page = <StockPage ticker={route[1]} level={level} onLevel={setLevel} />;
   } else if (section === "news") {
@@ -95,9 +95,14 @@ export function App() {
     page = <TinyTrinityPage />;
   } else if (section === "check") {
     page = <TinyCheckPage />;
-  } else {
-    page = <TinyPage />;
   }
+  // Any other address is the chat. Once it has been opened it stays alive, hidden, while other
+  // pages are open, so coming back finds the conversation as it was left. A reload starts it again.
+  const home = page === null;
+  const [chatOpened, setChatOpened] = useState(home);
+  useEffect(() => {
+    if (home) setChatOpened(true);
+  }, [home]);
 
   return (
     <div className="stage" data-device={device}>
@@ -127,8 +132,13 @@ export function App() {
             <DeviceSwitch device={device} onChange={setDevice} />
           </header>
 
-          <main className={section === "" ? "main main-fill" : "main"} ref={mainRef}>
-            <div className="page">{page}</div>
+          <main className={home ? "main main-fill" : "main"} ref={mainRef}>
+            {home || chatOpened ? (
+              <div className="page" hidden={!home}>
+                <TinyPage />
+              </div>
+            ) : null}
+            {home ? null : <div className="page">{page}</div>}
             <p className="disclaimer">
               ไทนี่ช่วยให้ทบทวนเหตุผลของตัวเอง และ WhyMove ช่วยให้เห็นว่าข่าวเกี่ยวกับหุ้นยังไง ทั้งสองอย่างไม่ได้แนะนำให้ซื้อ ขาย หรือถือ ตอนนี้ระบบจับคู่ข่าวจากคำที่อยู่ในข่าว ยังไม่ได้ใช้ AI
             </p>

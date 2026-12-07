@@ -38,7 +38,23 @@ export function guideIndex(step: Step): number {
   return 4;
 }
 
-export function GuideBar({ step, playing, onPlay, onRestart }: { step: Step; playing: boolean; onPlay: () => void; onRestart: () => void }) {
+/** Said on the button that clears the chat, wherever it is shown. */
+export const RESTART_HINT = "ล้างแชตแล้วเริ่มจากข้อความแรก รายการที่จดไว้ยังอยู่ในหน้าภาพรวม";
+
+export function GuideBar({
+  step,
+  playing,
+  started,
+  onPlay,
+  onRestart,
+}: {
+  step: Step;
+  playing: boolean;
+  /** True when the chat holds more than its opening messages. */
+  started: boolean;
+  onPlay: () => void;
+  onRestart: () => void;
+}) {
   const current = guideIndex(step);
   const done = current >= GUIDE.length;
   // On a narrow screen the full guide leaves the chat a few lines, so there it starts folded to
@@ -60,8 +76,8 @@ export function GuideBar({ step, playing, onPlay, onRestart }: { step: Step; pla
             <Play aria-hidden size={15} />
             {playing ? "กำลังเล่นตัวอย่าง" : "เล่นตัวอย่างให้ดู"}
           </button>
-          {step !== "stock" && !playing ? (
-            <button type="button" className="tn-btn tn-btn-glass" onClick={onRestart}>
+          {started && !playing ? (
+            <button type="button" className="tn-btn tn-btn-glass" title={RESTART_HINT} onClick={onRestart}>
               <RotateCcw aria-hidden size={15} />
               เริ่มใหม่
             </button>

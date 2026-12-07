@@ -394,6 +394,10 @@ h1 {
   max-width: 68rem;
   margin-inline: auto;
 }
+/* The chat's page while another page is open: kept alive, not shown. */
+.page[hidden] {
+  display: none;
+}
 
 .page-head {
   display: flex;
@@ -1344,12 +1348,17 @@ h1 {
 
 /* ---------- Settings ---------- */
 
+/* Each setting is a card; the parts inside it keep one even gap, and cards never touch. */
 .setting {
+  display: grid;
+  gap: 12px;
   padding: 20px;
 }
-
-.options {
-  margin-top: 8px;
+.setting + .setting {
+  margin-top: 16px;
+}
+.setting .card-head {
+  margin-bottom: 0;
 }
 
 .option {

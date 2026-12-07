@@ -1,6 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { safeUrl } from "../api";
+import { App } from "../App";
+import { useStored } from "../hooks";
 import { SettingsPage } from "../pages/Settings";
 import { TinyCheckPage, TinyNotesPage, TinyPage } from "../pages/Tiny";
 import { AI_KEY_STORE } from "./aiKey";
@@ -537,6 +539,59 @@ describe("what the broker would see", () => {
     expect(screenText).toContain("ขอคุยกับผู้แนะนำ");
     expect(screenText).toContain("ไม่เสนอสินค้าใด");
     expect(screenText).toContain("ยังไม่ได้ส่งจริง");
+  });
+
+  it("keeps the chat as it was left while another page is open, and clears it only on restart", async () => {
+    fakeBackend();
+    const goTo = (hash: string) =>
+      act(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    await screen.findByRole("button", { name: /ใช้วันนี้/ });
+    const thread = () => document.querySelector(".tn-thread")?.textContent ?? "";
+    const before = thread();
+    expect(before).toContain("AOT");
+
+    goTo("#/settings");
+    expect(await screen.findByRole("heading", { name: "ตั้งค่า" })).toBeTruthy();
+    expect(document.querySelector(".tn-thread")?.closest("[hidden]")).not.toBeNull();   // alive, not shown
+    goTo("#/");
+    expect(document.querySelector(".tn-thread")?.closest("[hidden]")).toBeNull();
+    expect(thread()).toBe(before);                                                      // same messages, same step
+    expect(screen.getByRole("button", { name: /ใช้วันนี้/ })).toBeTruthy();
+
+    // The restart button clears it. One sits in the guide bar and one above the chat for narrow screens.
+    fireEvent.click(screen.getAllByRole("button", { name: "เริ่มใหม่" })[0]);
+    await waitFor(() => expect(thread()).not.toContain("AOT"));
+    expect(await screen.findByRole("button", { name: "AOT" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "เริ่มใหม่" })).toBeNull();               // nothing left to clear
+  });
+
+  it("shows a stored value written by one component in every other component that reads it", () => {
+    function Reader() {
+      const [value] = useStored<string[]>("tiny.test", []);
+      return <p data-testid="reader">{value.join(",")}</p>;
+    }
+    function Writer() {
+      const [, setValue] = useStored<string[]>("tiny.test", []);
+      return (
+        <button type="button" onClick={() => setValue(["a", "b"])}>
+          write
+        </button>
+      );
+    }
+    render(
+      <>
+        <Reader />
+        <Writer />
+      </>,
+    );
+    expect(screen.getByTestId("reader").textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "write" }));
+    expect(screen.getByTestId("reader").textContent).toBe("a,b");
   });
 
   it("keeps a number with the word it counts and a date in one piece, without changing the text", () => {

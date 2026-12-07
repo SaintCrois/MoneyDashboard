@@ -121,9 +121,11 @@ export interface Behind {
   threshold: number | null;
   step: Step;
   result: CheckResult | null;
+  /** True once the chat holds more than Tiny's opening messages, so there is something to clear. */
+  started: boolean;
 }
 
-export const EMPTY_BEHIND: Behind = { ticker: null, bought: null, reasons: [], threshold: null, step: "stock", result: null };
+export const EMPTY_BEHIND: Behind = { ticker: null, bought: null, reasons: [], threshold: null, step: "stock", result: null, started: false };
 
 /** The flow map sends this event to the newest result card, naming the part to bring into view. */
 export const SHOW_PART_EVENT = "tiny:show-part";

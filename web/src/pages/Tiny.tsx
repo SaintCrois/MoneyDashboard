@@ -1,3 +1,4 @@
+import { RotateCcw } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { useLoad, useStored } from "../hooks";
 import { checkProblem, isNote, thaiDate, tinyApi, type AiAsk, type Demo, type Inventory, type Note } from "../tinyApi";
@@ -5,7 +6,7 @@ import { BehindPanel } from "../tiny/BehindPanel";
 import { FlowMap } from "../tiny/FlowMap";
 import { Chat } from "../tiny/Chat";
 import { CheckCard, DataPill, TraceList } from "../tiny/CheckCard";
-import { GuideBar } from "../tiny/GuideBar";
+import { GuideBar, RESTART_HINT } from "../tiny/GuideBar";
 import { Overview } from "../tiny/Overview";
 import { NewsCollector } from "../tiny/NewsCollector";
 import { SourcePicker } from "../tiny/SourcePicker";
@@ -63,15 +64,24 @@ export function TinyPage() {
     <LoadGate>
       {(demo) => (
         <div className="tn tn-home">
-          <GuideBar step={behind.step} playing={auto} onPlay={() => restart(true)} onRestart={() => restart(false)} />
+          <GuideBar step={behind.step} playing={auto} started={behind.started} onPlay={() => restart(true)} onRestart={() => restart(false)} />
 
-          <div className="tn-switch" role="group" aria-label="เลือกมุมที่จะดู">
-            <button type="button" aria-pressed={view === "chat"} onClick={() => setView("chat")}>
-              แชตกับไทนี่
-            </button>
-            <button type="button" aria-pressed={view === "behind"} onClick={() => setView("behind")}>
-              เบื้องหลัง
-            </button>
+          <div className="tn-home-bar">
+            <div className="tn-switch" role="group" aria-label="เลือกมุมที่จะดู">
+              <button type="button" aria-pressed={view === "chat"} onClick={() => setView("chat")}>
+                แชตกับไทนี่
+              </button>
+              <button type="button" aria-pressed={view === "behind"} onClick={() => setView("behind")}>
+                เบื้องหลัง
+              </button>
+            </div>
+            {/* On a narrow screen the guide is folded, so the button that clears the chat sits here. */}
+            {behind.started && !auto ? (
+              <button type="button" className="tn-btn tn-btn-ghost tn-home-reset" title={RESTART_HINT} onClick={() => restart(false)}>
+                <RotateCcw aria-hidden size={15} />
+                เริ่มใหม่
+              </button>
+            ) : null}
           </div>
 
           <div className="tn-layout" data-view={view}>

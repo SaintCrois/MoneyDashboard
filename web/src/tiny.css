@@ -287,6 +287,7 @@
   .tn-btn,
   .tn-guide .tn-btn,
   .tn-guide-toggle,
+  .tn-home-reset,
   .tn-switch button,
   .tn-ov-tags button,
   .tn-field input {
@@ -784,13 +785,19 @@
   color: var(--color-muted);
   line-height: var(--leading-ui);
 }
+/* A short list of notes. The indent holds a bullet, so the lines read as a list and not as stray text. */
 .tn-limits {
   margin: 0;
-  padding-inline-start: var(--space-md);
+  padding-inline-start: 1.15em;
+  list-style: disc;
   display: grid;
   gap: var(--space-2xs);
   font-size: var(--text-sm);
+  line-height: var(--leading-body);
   color: var(--color-muted);
+}
+.tn-limits li::marker {
+  color: var(--color-faint);
 }
 .tn-fm-steps li.is-skip {
   color: var(--color-muted);
@@ -1260,6 +1267,26 @@
   color: var(--color-accent-strong);
 }
 
+/* The row above the chat on screens that show one pane at a time: the view switch, and on a
+   narrow screen the button that clears the chat (wider screens have it in the guide bar). */
+.tn-home-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.tn-home-reset {
+  flex: none;
+  min-height: 2.25rem;
+  padding: 0 var(--space-sm);
+  font-size: var(--text-sm);
+}
+@container app (min-width: 40rem) {
+  .tn-home-reset {
+    display: none;
+  }
+}
 .tn-switch {
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1267,7 +1294,6 @@
   padding: var(--space-2xs);
   border-radius: var(--radius-pill);
   background: var(--color-track);
-  align-self: flex-start;
 }
 .tn-switch button {
   min-height: 2.25rem;
@@ -1315,7 +1341,7 @@
 }
 
 @container app (min-width: 60rem) {
-  .tn-switch {
+  .tn-home-bar {
     display: none;
   }
   .tn-layout[data-view] .tn-side,

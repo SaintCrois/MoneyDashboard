@@ -132,9 +132,10 @@ export function Chat({
       reasons: picked,
       threshold: note?.threshold ?? pending?.threshold ?? null,
       step,
+      started: msgs.length > OPENING.length,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stock, bought, picked, note, pending, step]);
+  }, [stock, bought, picked, note, pending, step, msgs.length]);
 
   /** Run a backend call and report how long it took and what came back. */
   function timed<T>(label: string, run: () => Promise<T>, describe: (data: T) => string): Promise<T> {

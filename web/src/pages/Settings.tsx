@@ -3,6 +3,7 @@ import { LEVELS, type Level } from "../api";
 import { useLoad } from "../hooks";
 import { tinyApi } from "../tinyApi";
 import { looksLikeKey, maskedKey, saveAiKey, useAiKey } from "../tiny/aiKey";
+import { Phrases } from "../tiny/Phrases";
 
 /**
  * The visitor's own AI key. It lets anyone use the AI reading without the team's code and
@@ -65,12 +66,16 @@ function AiKeyPanel() {
         </p>
       ) : null}
       <ul className="tn-limits">
-        <li>คีย์เก็บในเบราว์เซอร์ของเครื่องนี้เท่านั้น ไม่อยู่ในบันทึกหุ้น และไม่อยู่ในลิงก์</li>
-        <li>คีย์ถูกส่งไปที่เซิร์ฟเวอร์ของไทนี่เฉพาะตอนที่คุณกดให้ AI อ่านหรือจับคู่ เซิร์ฟเวอร์ใช้กับคำขอนั้นครั้งเดียว ไม่เก็บ และไม่เขียนลงบันทึกของระบบ</li>
-        <li>ถ้าใช้เครื่องร่วมกับคนอื่น ให้ลบคีย์เมื่อใช้เสร็จ</li>
-        <li>
-          ขอคีย์ได้ฟรีที่ Google AI Studio (aistudio.google.com) โดยกด Get API key
-        </li>
+        {[
+          "คีย์เก็บในเบราว์เซอร์ของเครื่องนี้เท่านั้น ไม่อยู่ในบันทึกหุ้น และไม่อยู่ในลิงก์",
+          "คีย์ถูกส่งไปที่เซิร์ฟเวอร์ของไทนี่ เฉพาะตอนที่คุณกดให้ AI อ่านหรือจับคู่ เซิร์ฟเวอร์ใช้กับคำขอนั้นครั้งเดียว ไม่เก็บ และไม่เขียนลงบันทึกของระบบ",
+          "ถ้าใช้เครื่องร่วมกับคนอื่น ให้ลบคีย์เมื่อใช้เสร็จ",
+          "ขอคีย์ได้ฟรีที่ Google AI Studio (aistudio.google.com) โดยกด Get API key",
+        ].map((line) => (
+          <li key={line}>
+            <Phrases text={line} />
+          </li>
+        ))}
       </ul>
     </section>
   );
