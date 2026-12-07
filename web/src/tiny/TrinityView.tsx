@@ -3,6 +3,7 @@ import { isNote, type Note } from "../tinyApi";
 import { HandoffPreview } from "./CheckCard";
 import { ideaTally, moneyWithReasons, portfolioRows, readNotes, reasonTally, type Tally } from "./insight";
 import { FULL_CHECK_KEY, type FullCheck, type Portfolio, PORTFOLIO_KEY } from "./model";
+import { Phrases } from "./Phrases";
 import { PortfolioList, SAMPLE_NOTE } from "./Portfolio";
 
 /**
@@ -76,17 +77,20 @@ export function CustomerPortfolio() {
   return (
     <div className="tn-stack">
       <p className="tn-fine">
-        <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span> {SAMPLE_NOTE} ของจริงอ่านจากบัญชีได้เมื่อลูกค้าผูกบัญชี
-        และส่งให้ผู้แนะนำเฉพาะเมื่อลูกค้ายินยอม
+        <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span>{" "}
+        <Phrases text={`${SAMPLE_NOTE} ของจริงอ่านจากบัญชีได้เมื่อลูกค้าผูกบัญชี และส่งให้ผู้แนะนำเฉพาะเมื่อลูกค้ายินยอม`} />
       </p>
-      <PortfolioList rows={rows} />
-      <p>
-        เงิน {moneyWithReasons(rows)}% ของพอร์ตนี้อยู่ในหุ้นที่ลูกค้าจดเหตุผลไว้ อีก {100 - moneyWithReasons(rows)}% ยังไม่มีเหตุผล
-      </p>
-      <p className="tn-fine">
-        ผู้แนะนำเห็นว่าลูกค้าถืออะไร หนักที่ตัวไหน และตัวไหนที่ลูกค้ายังบอกเหตุผลไม่ได้ ก่อนเริ่มคุย เมื่อรวมหลายพอร์ตแบบไม่ระบุตัว
-        บริษัทเห็นว่าเงินของลูกค้าอยู่กับเรื่องอะไร ซึ่งเป็นข้อมูลประกอบการออกแบบสินค้า เช่น กองทุน ข้อนี้ยังเป็นสมมติฐานของทีม
-      </p>
+      <div className="tn-port-split">
+        <PortfolioList rows={rows} />
+        <div className="tn-stack">
+          <p>
+            <Phrases text={`เงิน ${moneyWithReasons(rows)}% ของพอร์ตนี้ อยู่ในหุ้นที่ลูกค้าจดเหตุผลไว้ อีก ${100 - moneyWithReasons(rows)}% ยังไม่มีเหตุผล`} />
+          </p>
+          <p className="tn-fine">
+            <Phrases text="ผู้แนะนำเห็นว่าลูกค้าถืออะไร หนักที่ตัวไหน และตัวไหนที่ลูกค้ายังบอกเหตุผลไม่ได้ ก่อนเริ่มคุย เมื่อรวมหลายพอร์ตแบบไม่ระบุตัว บริษัทเห็นว่าเงินของลูกค้าอยู่กับเรื่องอะไร ซึ่งเป็นข้อมูลประกอบการออกแบบสินค้า เช่น กองทุน ข้อนี้ยังเป็นสมมติฐานของทีม" />
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

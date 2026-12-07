@@ -95,6 +95,15 @@ export function readNotes(): Note[] {
   }
 }
 
+/** A stock recorded twice for the same day is one record; the newer one replaces the older. */
+export const sameRecord = (note: Note) => `${note.ticker}|${note.bought_on}`;
+
+/** Notes are kept newest first, so the first of each stock and day is the latest record. */
+export function latestRecords(notes: Note[]): Note[] {
+  const seen = new Set<string>();
+  return notes.filter((note) => !seen.has(sameRecord(note)) && seen.add(sameRecord(note)));
+}
+
 /** One stock of the portfolio with its share of the money, and the reasons recorded for it (none when not recorded yet). */
 export interface PortfolioRow {
   ticker: string;
@@ -109,10 +118,12 @@ export function portfolioRows(portfolio: Portfolio | null, notes: Note[]): Portf
   const items = portfolio?.items ?? [];
   const total = items.reduce((sum, item) => sum + item.amount, 0);
   if (!total) return [];
+  // Every screen that shows the portfolio reads the same records, so it lists the same reasons.
+  const kept = latestRecords(notes);
   return items.map((item) => ({
     ...item,
     weight: Math.round((item.amount / total) * 100),
-    reasons: [...new Set(notes.filter((note) => note.ticker === item.ticker).flatMap((note) => note.reasons.map((reason) => reason.text)))],
+    reasons: [...new Set(kept.filter((note) => note.ticker === item.ticker).flatMap((note) => note.reasons.map((reason) => reason.text)))],
   }));
 }
 

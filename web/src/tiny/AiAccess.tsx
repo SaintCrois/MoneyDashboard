@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { type AiAsk } from "../tinyApi";
 import { looksLikeKey, saveAiKey, useAiKey } from "./aiKey";
+import { Phrases } from "./Phrases";
 
 /**
  * Asking for an AI reading. The model is never called by itself: the person presses this.
@@ -42,7 +43,9 @@ export function AiAccess({
   const keyField = adding ? (
     <span className="tn-row tn-access-key">
       <label className="tn-field tn-field-grow">
-        <span>คีย์ AI ของคุณ (Google Gemini) เก็บในเบราว์เซอร์นี้เท่านั้น</span>
+        <span>
+          <Phrases text="คีย์ AI ของคุณ (Google Gemini) เก็บในเบราว์เซอร์นี้เท่านั้น" />
+        </span>
         <input type="password" value={typedKey} maxLength={200} autoComplete="off" spellCheck={false} onChange={(e) => setTypedKey(e.target.value)} />
       </label>
       <button type="button" className="tn-btn tn-btn-ghost" disabled={!typedKey.trim()} onClick={keepKey}>
@@ -106,7 +109,9 @@ export function AiAccess({
             <button type="button" className="tn-linkbtn" aria-expanded={adding} onClick={() => setAdding((open) => !open)}>
               ใส่คีย์ AI ของคุณเองตรงนี้
             </button>{" "}
-            (ลบได้ที่ <a href="#/settings">หน้าตั้งค่า</a>)
+            <span className="tn-ph">
+              (ลบได้ที่ <a href="#/settings">หน้าตั้งค่า</a>)
+            </span>
           </>
         )}
       </p>

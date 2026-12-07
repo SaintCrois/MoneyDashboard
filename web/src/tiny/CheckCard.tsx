@@ -6,6 +6,7 @@ import { AiAccess } from "./AiAccess";
 import { From } from "./FlowMap";
 import { type PortfolioRow } from "./insight";
 import { type CardPart, ideaText, planText, SHOW_PART_EVENT } from "./model";
+import { Phrases } from "./Phrases";
 import { PortfolioList, SAMPLE_NOTE } from "./Portfolio";
 
 /** The result card of one check, its step log, and the preview of what would be handed to a consultant. */
@@ -624,10 +625,12 @@ export function HandoffPreview({ note, result, portfolio = [] }: { note: Note; r
         <dd>เปิดผลเช็กของวันที่ {thaiDate(result.period.end)} แล้วกดขอคุยเอง</dd>
         {portfolio.length ? (
           <>
-            <dt>พอร์ตที่ลูกค้าส่งรูปมา</dt>
-            <dd>
+            <dt className="tn-dl-wide">พอร์ตที่ลูกค้าส่งรูปมา</dt>
+            <dd className="tn-dl-wide">
               <PortfolioList rows={portfolio} />
-              <span className="tn-fine">{SAMPLE_NOTE} ของจริงอ่านจากบัญชีได้เมื่อลูกค้าผูกบัญชี</span>
+              <span className="tn-fine">
+                <Phrases text={`${SAMPLE_NOTE} ของจริงอ่านจากบัญชีได้เมื่อลูกค้าผูกบัญชี`} />
+              </span>
             </dd>
           </>
         ) : null}

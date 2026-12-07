@@ -7,6 +7,7 @@ import { AI_KEY_STORE } from "./aiKey";
 import { AiBrief, HandoffPreview, ReasonRow } from "./CheckCard";
 import { moneyWithReasons, portfolioRows, recordSummary, sharedReasons, weightOf } from "./insight";
 import { FULL_CHECK_KEY, LEVEL_LIMITS, PORTFOLIO_KEY, typedLevel } from "./model";
+import { units } from "./Phrases";
 import { ApiError, checkProblem, forStage, isNote, movedPct, signedPct, thaiDate, type CheckResult, type Demo, type Inventory, type Note } from "../tinyApi";
 
 /** A made-up value with the shape of a provider key. Used only inside these tests. */
@@ -425,7 +426,7 @@ describe("the chat, from picking a stock to the result card", () => {
     render(<TinyPage />);
     fireEvent.click(await screen.findByRole("button", { name: /ส่งรูปหน้าพอร์ต/ }));
     // Tiny says plainly that nothing was read from a real picture.
-    expect(await screen.findByText(/ไทนี่อ่านจากรูปได้ 1 ตัว/)).toBeTruthy();
+    await waitFor(() => expect(document.body.textContent).toContain("ไทนี่อ่านจากรูปได้ 1 ตัว"));
     expect(document.body.textContent).toContain("ยังไม่ได้อ่านรูปจริง");
     expect(localStorage.getItem(PORTFOLIO_KEY)).toBeNull();             // nothing is kept before the user agrees
     fireEvent.click(screen.getByRole("button", { name: "ใช่ ตามนี้" }));
@@ -489,7 +490,7 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.change(await screen.findByLabelText(/เหตุผลของคุณเอง/), { target: { value: "บริษัทนี้จ่ายเงินให้ผู้ถือหุ้นสม่ำเสมอ" } });
     fireEvent.click(screen.getByRole("button", { name: /ให้ AI จับคู่/ }));
     fireEvent.click(await screen.findByRole("button", { name: "ให้ AI หาข้อที่ตรวจได้ที่ใกล้กับที่พิมพ์" }));
-    expect(await screen.findByText(/ที่คุณพิมพ์ใกล้กับข้อ "ปันผลน่าสนใจ"/)).toBeTruthy();
+    await waitFor(() => expect(document.body.textContent).toContain('ที่คุณพิมพ์ใกล้กับข้อ "ปันผลน่าสนใจ"'));
     const match = sent.find((call) => call.url === "/api/tiny/match")!.body;
     expect(match).toMatchObject({ ticker: "AOT", text: "บริษัทนี้จ่ายเงินให้ผู้ถือหุ้นสม่ำเสมอ", ai_key: OWN_KEY });
     // The suggestion is marked, not selected: the typed words are kept, and the user decides about the option.
@@ -536,6 +537,14 @@ describe("what the broker would see", () => {
     expect(screenText).toContain("ขอคุยกับผู้แนะนำ");
     expect(screenText).toContain("ไม่เสนอสินค้าใด");
     expect(screenText).toContain("ยังไม่ได้ส่งจริง");
+  });
+
+  it("keeps a number with the word it counts and a date in one piece, without changing the text", () => {
+    expect(units("ไทนี่อ่านจากรูปได้ 4 ตัว ถูกไหม")).toEqual(["ไทนี่อ่านจากรูปได้", "4 ตัว", "ถูกไหม"]);
+    expect(units("ใส่ 16 มิ.ย. 68 ไว้ให้ก่อน")).toEqual(["ใส่", "16 มิ.ย. 68", "ไว้ให้ก่อน"]);
+    expect(units("เงิน 70% ของพอร์ต อยู่ในหุ้น")).toEqual(["เงิน", "70% ของพอร์ต", "อยู่ในหุ้น"]);
+    const text = "เลือกเหตุผลที่คุณเชื่อเอง ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้";
+    expect(units(text).join(" ")).toBe(text);
   });
 
   it("splits a portfolio by money and says how much of it has a recorded reason", () => {

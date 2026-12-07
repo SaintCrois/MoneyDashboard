@@ -6,7 +6,10 @@
  * audit pass 2026-12-04, at the owner's request to remove AI tells. Dropped from the studied DNA: the bloom canvas,
  *   the gradient night band, translucent cards, the soft wide shadow. Kept: palette, Prompt, rounded cards, pill buttons.
  *   Also fixed: card-in-card, side-stripe cards, a badge on every row, filled number badges.
- * contrast: pass (40-41) · tokens: pass (48) · icons: pass (30, Lucide only) · mobile: checked at the app's phone width
+ * audit pass 2026-12-07, measured at 320, 375, 414 and 768 wide. Fixed: sideways scroll in the chat thread, the guide
+ *   bar that left the chat a few lines on a phone (it now folds), a ledger table that scrolled sideways on a desktop,
+ *   flow-map text cut with an ellipsis on touch screens, Thai copy ending a line inside a phrase.
+ * contrast: pass (40-41) · tokens: pass (48) · icons: pass (30, Lucide only) · mobile: checked at 320, 375, 414, 768
  */
 :root {
   /* Tiny's two colours, measured from the mascot drawing (#b8323f, #2f2b45) */

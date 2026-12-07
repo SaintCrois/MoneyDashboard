@@ -7,6 +7,7 @@ import { AiAccess } from "./AiAccess";
 import { CheckCard, DataPill, HandoffPreview } from "./CheckCard";
 import { moneyWithReasons, portfolioRows, readNotes, weightOf } from "./insight";
 import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, FULL_CHECK_KEY, type Holding, IDEA_LABEL, IDEA_SOURCES, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, PLAN_CHOICES, planText, type Portfolio, PORTFOLIO_KEY, SAMPLE_AMOUNTS, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
+import { Phrases } from "./Phrases";
 import { PortfolioList, PortfolioShot, SAMPLE_NOTE } from "./Portfolio";
 
 /**
@@ -554,9 +555,13 @@ export function Chat({
           )}
         </div>
         <p className="tn-hint">
-          {portfolio
-            ? `มีพอร์ตที่ส่งรูปไว้ ${portfolio.items.length} ตัว ตัวที่อยู่ในพอร์ตมีขอบทึบ เลือกตัวที่จะจดเหตุผล`
-            : "เลือกหุ้นทีละตัว หรือส่งรูปหน้าพอร์ตจากแอปโบรกเกอร์ ไทนี่จะอ่านให้ว่าถืออะไรอยู่"}
+          <Phrases
+            text={
+              portfolio
+                ? `มีพอร์ตที่ส่งรูปไว้ ${portfolio.items.length} ตัว ตัวที่อยู่ในพอร์ตมีขอบทึบ เลือกตัวที่จะจดเหตุผล`
+                : "เลือกหุ้นทีละตัว หรือส่งรูปหน้าพอร์ตจากแอปโบรกเกอร์ ไทนี่จะอ่านให้ว่าถืออะไรอยู่"
+            }
+          />
         </p>
       </div>
     );
@@ -592,7 +597,7 @@ export function Chat({
             <ArrowRight aria-hidden size={16} />
           </button>
           <p className="tn-hint">
-            ใส่ {thaiDate(stock.window.start)} ไว้ให้ก่อน เพราะเป็นจุดเริ่มของช่วงที่ {stock.ticker} ลงแรงที่สุดในข้อมูล จะเปลี่ยนเป็นวันอื่นก็ได้
+            <Phrases text={`ใส่ ${thaiDate(stock.window.start)} ไว้ให้ก่อน เพราะเป็นจุดเริ่มของช่วงที่ ${stock.ticker} ลงแรงที่สุดในข้อมูล จะเปลี่ยนเป็นวันอื่นก็ได้`} />
           </p>
         </div>
       </div>
@@ -864,9 +869,13 @@ export function Chat({
           </button>
         ) : null}
         <p className="tn-hint">
-          {stock.window.end > note.bought_on
-            ? `ใส่ ${thaiDate(stock.window.end)} ไว้ให้ก่อน เป็นวันที่ ${stock.ticker} ลงถึงจุดต่ำสุดของช่วงนั้น จะเลือกวันอื่นก็ได้ ระบบคิดใหม่ทุกครั้ง`
-            : `เลือกวันไหนก็ได้หลัง${stageWords(note.stage).day} ระบบคิดใหม่ทุกครั้ง`}
+          <Phrases
+            text={
+              stock.window.end > note.bought_on
+                ? `ใส่ ${thaiDate(stock.window.end)} ไว้ให้ก่อน เป็นวันที่ ${stock.ticker} ลงถึงจุดต่ำสุดของช่วงนั้น จะเลือกวันอื่นก็ได้ ระบบคิดใหม่ทุกครั้ง`
+                : `เลือกวันไหนก็ได้หลัง${stageWords(note.stage).day} ระบบคิดใหม่ทุกครั้ง`
+            }
+          />
         </p>
       </div>
     );
@@ -897,8 +906,12 @@ export function Chat({
               <div key={msg.id} ref={ref} className={`tn-msg tn-msg-${msg.from}`}>
                 {msg.from === "tiny" ? <TinyFace show={opensRun} /> : time}
                 <div className="tn-bubble">
-                  {msg.text}
-                  {msg.sub ? <span className="tn-sub">{msg.sub}</span> : null}
+                  <Phrases text={msg.text} />
+                  {msg.sub ? (
+                    <span className="tn-sub">
+                      <Phrases text={msg.sub} />
+                    </span>
+                  ) : null}
                   {msg.link ? (
                     <a className="tn-bubble-link" href={msg.link.href}>
                       {msg.link.label}
@@ -925,7 +938,7 @@ export function Chat({
                 <div className="tn-bubble tn-bubble-port">
                   <PortfolioList rows={rows} />
                   <span className="tn-sub">
-                    เงินที่อยู่ในหุ้นที่มีเหตุผลจดไว้แล้ว {moneyWithReasons(rows)}% ของพอร์ต
+                    <Phrases text={`เงินที่อยู่ในหุ้นที่มีเหตุผลจดไว้แล้ว ${moneyWithReasons(rows)}% ของพอร์ต`} />
                   </span>
                 </div>
                 {time}

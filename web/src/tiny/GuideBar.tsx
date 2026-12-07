@@ -1,6 +1,8 @@
-import { Check, Play, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, Play, RotateCcw } from "lucide-react";
+import { useState } from "react";
 import { Mascot } from "../Mascot";
 import { SIMULATED_NOTE, type Step } from "./model";
+import { Phrases } from "./Phrases";
 
 /** The bar above the chat that says which step the visitor is on and why it exists. */
 
@@ -8,22 +10,22 @@ import { SIMULATED_NOTE, type Step } from "./model";
 export const GUIDE = [
   {
     label: "เลือกหุ้น และวันที่ซื้อหรือเริ่มดู",
-    todo: "กดชื่อหุ้นในแชต เลือกว่าซื้อแล้วหรือยังดูอยู่ แล้วกด ใช้วันนี้",
+    todo: "กดชื่อหุ้นในแชต เลือกว่าซื้อแล้วหรือยังดูอยู่ แล้วกด\u00a0ใช้วันนี้",
     why: "ไทนี่ต้องรู้ว่าจะเริ่มนับจากวันไหน คนที่ยังไม่ซื้อก็จดไว้ก่อนได้",
   },
   {
     label: "บอกที่มาของไอเดีย และเหตุผลของคุณเอง",
-    todo: "ตอบว่าได้ไอเดียมาจากไหน กดเหตุผลที่ตรงกับคุณหรือพิมพ์เอง แล้วกด จดเหตุผลนี้",
+    todo: "ตอบว่าได้ไอเดียมาจากไหน กดเหตุผลที่ตรงกับคุณ หรือพิมพ์เอง แล้วกด\u00a0จดเหตุผลนี้",
     why: "ไอเดียมาจากคนอื่นได้ แต่เหตุผลต้องเป็นของเราเอง",
   },
   {
     label: "บอกว่าอะไรจะทำให้เหตุผลไม่จริง และแผนของคุณ",
-    todo: "เลือกสิ่งที่จะทำให้เหตุผลไม่จริง ใส่ระดับราคาลง กด ตั้งตามนี้ แล้วเลือกแผนของคุณ",
+    todo: "เลือกสิ่งที่จะทำให้เหตุผลไม่จริง ใส่ระดับราคาลง กด\u00a0ตั้งตามนี้ แล้วเลือกแผนของคุณ",
     why: "ตั้งไว้ตอนใจยังนิ่ง จะได้ไม่ต้องตัดสินใจตอนตกใจ",
   },
   {
     label: "ข้ามไปวันที่สัญญาณเกิด แล้วอ่านผล",
-    todo: "กด ข้ามไปวันนี้ ใต้แชต",
+    todo: "กด\u00a0ข้ามไปวันนี้ ใต้แชต",
     why: "ของจริงไทนี่จะทักมาเองในวันนั้น ในต้นแบบนี้คุณกดข้ามวันเอง",
   },
 ];
@@ -39,8 +41,12 @@ export function guideIndex(step: Step): number {
 export function GuideBar({ step, playing, onPlay, onRestart }: { step: Step; playing: boolean; onPlay: () => void; onRestart: () => void }) {
   const current = guideIndex(step);
   const done = current >= GUIDE.length;
+  // On a narrow screen the full guide leaves the chat a few lines, so there it starts folded to
+  // one line that names the step, and the visitor opens it when they want the how and the why.
+  // Wide screens always show it in full and have no toggle.
+  const [open, setOpen] = useState(false);
   return (
-    <header className="tn-guide">
+    <header className="tn-guide" data-open={open}>
       <div className="tn-guide-top">
         <Mascot size={36} label="น้องไทนี่ มาสคอตรูปสามเหลี่ยมถือกระดาษโน้ต" />
         <div className="tn-guide-title">
@@ -75,18 +81,43 @@ export function GuideBar({ step, playing, onPlay, onRestart }: { step: Step; pla
       <p className="tn-guide-now" aria-live="polite">
         {done ? (
           <>
-            <b>อ่านการ์ดล่าสุดในแชต</b> <span>บนสุดคือเหตุผลที่จดกับสถานะของข้อมูล</span> <span>กด เปิดดูเต็มในเว็บ เพื่อดูทุกอย่าง</span>{" "}
-            <span>ไทนี่ไม่บอกว่าควรทำอะไร ถ้าอยากได้คำแนะนำ กด ขอคุยกับผู้แนะนำ</span>
+            <span>
+              <Phrases text="บนสุดคือเหตุผลที่จด กับสถานะของข้อมูล" lead={<b>อ่านการ์ดล่าสุดในแชต</b>} />
+            </span>{" "}
+            <span>
+              <Phrases text={"กด\u00a0เปิดดูเต็มในเว็บ เพื่อดูทุกอย่าง"} />
+            </span>{" "}
+            <span>
+              <Phrases text={"ไทนี่ไม่บอกว่าควรทำอะไร ถ้าอยากได้คำแนะนำ กด\u00a0ขอคุยกับผู้แนะนำ"} />
+            </span>
           </>
         ) : (
           <>
-            <b>
-              ขั้น {current + 1} จาก {GUIDE.length} ทำอะไร
-            </b>{" "}
-            <span>{GUIDE[current].todo}</span> <b>ทำไม</b> <span>{GUIDE[current].why}</span>
+            <span>
+              <Phrases
+                text={GUIDE[current].todo}
+                lead={
+                  <b>
+                    ขั้น {current + 1} จาก {GUIDE.length} ทำอะไร
+                  </b>
+                }
+              />
+            </span>{" "}
+            <span>
+              <Phrases text={GUIDE[current].why} lead={<b>ทำไม</b>} />
+            </span>
           </>
         )}
       </p>
+
+      <p className="tn-guide-mini">
+        <b>{done ? "ครบ 4 ขั้นแล้ว" : `ขั้น ${current + 1} จาก ${GUIDE.length}`}</b>{" "}
+        <Phrases text={done ? "อ่านการ์ดล่าสุดในแชต" : GUIDE[current].label} />
+      </p>
+      <button type="button" className="tn-guide-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "ย่อคำอธิบาย" : "ดูวิธีทำ"}
+        <ChevronDown aria-hidden size={15} />
+      </button>
     </header>
   );
 }

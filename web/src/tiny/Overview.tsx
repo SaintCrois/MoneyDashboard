@@ -17,8 +17,9 @@ import {
   type OverviewHolding,
 } from "../tinyApi";
 import { CheckCard, DataPill, SourceLink, Triggers } from "./CheckCard";
-import { moneyWithReasons, portfolioRows, sharedReasons } from "./insight";
+import { latestRecords, moneyWithReasons, portfolioRows, sameRecord, sharedReasons } from "./insight";
 import { OUTLETS_KEY, type Portfolio, PORTFOLIO_KEY } from "./model";
+import { Phrases } from "./Phrases";
 import { PortfolioList, SAMPLE_NOTE } from "./Portfolio";
 
 /**
@@ -33,7 +34,6 @@ const pct = (value: number) => signedPct(value);
  * One holding is one stock bought on one day. Recording it again (easy to do while trying the
  * chat, even with other reasons) does not make a second holding: the newest record stands for it.
  */
-const sameRecord = (note: Note) => `${note.ticker}|${note.bought_on}`;
 
 /** A step for the chart's horizontal lines that gives a handful of them over the range. */
 function tickStep(span: number): number {
@@ -227,8 +227,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
   const [portfolio, setPortfolio] = useStored<Portfolio | null>(PORTFOLIO_KEY, null);
   // Notes are kept newest first, so the first record of each stock and purchase day is the latest one.
   const notes = useMemo(() => {
-    const seen = new Set<string>();
-    return every.filter((note) => !seen.has(sameRecord(note)) && seen.add(sameRecord(note)));
+    return latestRecords(every);
   }, [every]);
   const repeats = every.length - notes.length;
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
@@ -334,16 +333,28 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
       {held.length ? (
         <section className="tn-panel tn-ov-port" aria-label="พอร์ตที่คุณส่งรูปมา">
           <h2>พอร์ตที่คุณส่งรูปมา</h2>
-          <PortfolioList rows={held} />
-          <p className="tn-fine">
-            เงิน {moneyWithReasons(held)}% ของพอร์ตอยู่ในหุ้นที่คุณจดเหตุผลไว้แล้ว ตัวที่ยังไม่ได้จด จดได้ที่หน้า <a href="#/">ไทนี่</a>
-          </p>
-          <p className="tn-fine">
-            <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span> {SAMPLE_NOTE}{" "}
-            <button type="button" className="tn-linkbtn" onClick={() => setPortfolio(null)}>
-              ลบพอร์ตนี้ออกจากเครื่อง
-            </button>
-          </p>
+          <div className="tn-port-split">
+            <PortfolioList rows={held} />
+            <div className="tn-stack">
+              <p>
+                <Phrases text={`เงิน ${moneyWithReasons(held)}% ของพอร์ต อยู่ในหุ้นที่คุณจดเหตุผลไว้แล้ว`} />
+              </p>
+              <p className="tn-fine">
+                <Phrases text="ตัวที่ยังไม่ได้จด" />{" "}
+                <span className="tn-ph">
+                  จดได้ที่หน้า <a href="#/">ไทนี่</a>
+                </span>
+              </p>
+              <p className="tn-fine">
+                <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span> <Phrases text={SAMPLE_NOTE} />
+              </p>
+              <p className="tn-fine">
+                <button type="button" className="tn-linkbtn tn-linkbtn-first" onClick={() => setPortfolio(null)}>
+                  ลบพอร์ตนี้ออกจากเครื่อง
+                </button>
+              </p>
+            </div>
+          </div>
         </section>
       ) : null}
       {shared.length ? (
@@ -385,7 +396,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                   <th scope="col">กลุ่ม</th>
                   <th scope="col">ตลาด</th>
                   <th scope="col" title="หุ้นนี้ลบด้วยตลาด เป็นจุดเปอร์เซ็นต์">ต่างตลาด</th>
-                  <th scope="col" title="สัญญาณที่ตั้งไว้ เกิดขึ้นแล้วกี่ข้อ">สัญญาณ</th>
+                  <th scope="col" title="สัญญาณที่ตั้งไว้ เกิดขึ้นแล้วกี่ข้อ">สัญญาณเกิด</th>
                   <th scope="col">ข่าว</th>
                 </tr>
               </thead>
@@ -403,7 +414,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                             {h.ticker}
                           </button>
                           <span>
-                            {h.stage === "watching" ? "ยังไม่ซื้อ เริ่มดู" : "ซื้อ"} {thaiDate(h.bought_on)}
+                            {h.stage === "watching" ? "เริ่มดู" : "ซื้อ"} {thaiDate(h.bought_on)}
                           </span>
                         </span>
                       </th>
@@ -415,7 +426,11 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                         {(() => {
                           const set = h.triggers ?? [];
                           const fired = set.filter((trigger) => trigger.state === "fired").length;
-                          return <span className={`tn-pill ${fired ? "tn-pill-flag" : "tn-pill-quiet"}`}>เกิดแล้ว {fired} จาก {set.length}</span>;
+                          return (
+                            <span className={`tn-pill ${fired ? "tn-pill-flag" : "tn-pill-quiet"}`} aria-label={`สัญญาณเกิดแล้ว ${fired} จาก ${set.length} ข้อ`}>
+                              {fired} จาก {set.length}
+                            </span>
+                          );
                         })()}
                       </td>
                       <td className="tn-ov-num">{h.news.related}</td>

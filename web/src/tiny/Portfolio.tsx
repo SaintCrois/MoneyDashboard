@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { type PortfolioRow } from "./insight";
 import { type Holding } from "./model";
 
@@ -44,7 +45,20 @@ export function PortfolioList({ rows, showReasons = true }: { rows: PortfolioRow
             <i style={{ transform: `scaleX(${row.weight / 100})` }} />
           </span>
           {showReasons ? (
-            <span className="tn-fine">{row.reasons.length ? `เหตุผลที่จดไว้: ${row.reasons.join(" กับ ")}` : "ยังไม่ได้จดเหตุผล"}</span>
+            <span className="tn-fine">
+              {row.reasons.length ? (
+                <>
+                  <span className="tn-ph">เหตุผลที่จดไว้:</span>{" "}
+                  {row.reasons.map((reason, index) => (
+                    <Fragment key={reason}>
+                      <span className="tn-ph">{index ? `กับ ${reason}` : reason}</span>{" "}
+                    </Fragment>
+                  ))}
+                </>
+              ) : (
+                "ยังไม่ได้จดเหตุผล"
+              )}
+            </span>
           ) : null}
         </li>
       ))}

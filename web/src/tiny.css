@@ -109,6 +109,16 @@
   color: var(--color-ink);
 }
 
+/* A phrase of Thai copy: a line may end between phrases, never inside one (see Phrases.tsx). */
+.tn-ph {
+  display: inline-block;
+}
+/* A link to another page of the app, or a link-styled button, is one short name: it stays on one line. */
+.tn a[href^="#/"],
+.tn-linkbtn {
+  white-space: nowrap;
+}
+
 .tn-hint {
   flex-basis: 100%;
   font-size: var(--text-xs);
@@ -275,8 +285,24 @@
 @media (pointer: coarse) {
   .tn-chip,
   .tn-btn,
+  .tn-guide .tn-btn,
+  .tn-guide-toggle,
+  .tn-switch button,
+  .tn-ov-tags button,
   .tn-field input {
     min-height: 2.75rem;
+  }
+  .tn-ov-tags button {
+    padding-inline: var(--space-sm);
+  }
+  /* A link inside a sentence keeps its line height; its touch area grows above and below it. */
+  .tn-linkbtn {
+    position: relative;
+  }
+  .tn-linkbtn::after {
+    content: "";
+    position: absolute;
+    inset: -0.65rem 0;
   }
 }
 
@@ -846,6 +872,15 @@
   background: var(--color-flag-soft);
 }
 
+.tn-handoff .tn-dl-wide {
+  grid-column: 1 / -1;
+}
+.tn-handoff dd.tn-dl-wide {
+  display: grid;
+  gap: var(--space-xs);
+  overflow-wrap: normal;
+}
+
 /* ---------- Handoff preview ---------- */
 
 .tn-handoff {
@@ -1018,8 +1053,7 @@
   font-weight: 600;
   color: var(--color-on-night);
 }
-.tn-guide h1 span,
-.tn-guide-now span {
+.tn-guide h1 span {
   display: inline-block;
 }
 .tn-guide-title p {
@@ -1111,11 +1145,89 @@
   font-weight: 600;
   color: var(--color-spark);
 }
-.tn-guide-now span {
+.tn-guide-now > span {
   margin-inline-end: var(--space-xs);
 }
 
+/* Narrow screens: once the visitor has started, the guide folds to one line so the chat keeps the screen. */
+.tn-guide-mini {
+  display: none;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  color: var(--color-on-night-2);
+}
+.tn-guide-mini b {
+  margin-inline-end: var(--space-2xs);
+  font-weight: 600;
+  color: var(--color-spark);
+}
+.tn-guide-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: var(--space-3xs);
+  min-height: 2.25rem;
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-on-night);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tn-guide-toggle svg {
+  transition: transform var(--dur-micro) var(--ease-out);
+}
+.tn-guide-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.tn-guide-toggle:focus-visible {
+  outline: 2px solid var(--color-spark);
+  outline-offset: 2px;
+}
+.tn-guide-toggle:active {
+  background: var(--color-on-night-rule);
+}
+@media (hover: hover) and (pointer: fine) {
+  .tn-guide-toggle:hover {
+    background: var(--color-on-night-rule);
+  }
+}
+@container app (max-width: 39.99rem) {
+  .tn-guide[data-open="false"] {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .tn-guide[data-open="false"] .tn-guide-mini {
+    display: block;
+  }
+  .tn-guide[data-open="false"] .tn-guide-now,
+  .tn-guide[data-open="false"] .tn-guide-actions {
+    display: none;
+  }
+  /* The page heading stays for screen readers while the bar is folded. */
+  .tn-guide[data-open="false"] .tn-guide-top {
+    display: contents;
+  }
+  .tn-guide[data-open="false"] .tn-guide-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 @container app (min-width: 40rem) {
+  .tn-guide-toggle {
+    display: none;
+  }
   .tn .tn-guide h1 {
     font-size: var(--text-lg);
   }
@@ -1743,8 +1855,38 @@
   .tn-fm-sources li > span:nth-of-type(n + 2) {
     display: none;
   }
-  .tn-fm.is-wide {
-    --fm-row: 5.8rem;
+  /* A touch screen has no hover to read a cut line in full, so text wraps here and rows grow to fit. */
+  .tn-fm-sources li,
+  .tn-fm-sources strong,
+  .tn-fm-sources span,
+  .tn-fm-sources a,
+  .tn-fm-name,
+  .tn-fm-out {
+    white-space: normal;
+    overflow: visible;
+  }
+  .tn-fm-name {
+    flex-wrap: wrap;
+  }
+  /* The dots lead the text and the text wraps after them, instead of the dots taking a line of their own. */
+  .tn-fm-out {
+    display: block;
+  }
+  .tn-fm-out .tn-src-dot {
+    margin-inline-end: var(--space-3xs);
+    vertical-align: 0.1em;
+  }
+  .tn-fm-text {
+    display: block;
+    overflow: visible;
+  }
+  .tn-fm-steps li,
+  .tn-fm.is-wide .tn-fm-steps li {
+    height: auto;
+    min-height: 3.5rem;
+  }
+  .tn-fm-steps li > * {
+    padding-block: var(--space-xs);
   }
 }
 
@@ -1865,7 +2007,7 @@
     border-inline-start: var(--rule-hair) solid var(--color-rule);
   }
   .tn-ov-main {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
   }
 }
 
@@ -2426,6 +2568,7 @@
 .tn-port {
   display: grid;
   gap: var(--space-xs);
+  max-width: 34rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2439,6 +2582,24 @@
 }
 .tn-port-name {
   font-weight: 600;
+  white-space: nowrap;
+}
+/* Wide screens: the list keeps a readable width and what it adds up to sits beside it. */
+.tn-port-split {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+@container app (min-width: 56rem) {
+  .tn-port-split {
+    grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+    column-gap: var(--space-xl);
+    align-items: start;
+  }
+}
+/* A link-styled button that starts its line needs no gap before it. */
+.tn-linkbtn-first {
+  margin-inline-start: 0;
 }
 .tn-port-num {
   font-variant-numeric: tabular-nums;
@@ -2448,8 +2609,11 @@
 .tn-port .tn-fine {
   grid-column: 1 / -1;
 }
+/* The bubble takes the room the row has left beside Tiny's picture and the time, and never more. */
 .tn-bubble-port {
-  min-width: min(18rem, 100%);
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 22rem;
 }
 /* A stock that is in the portfolio the user sent. */
 .tn-chip[data-held] {
