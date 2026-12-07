@@ -399,6 +399,27 @@ describe("the chat, from picking a stock to the result card", () => {
     expect(forStage("ราคาลงเกิน 15% นับจากวันที่ซื้อ", "holding")).toBe("ราคาลงเกิน 15% นับจากวันที่ซื้อ");
   });
 
+  it("takes where the idea came from in the user's own words when no offered answer fits", async () => {
+    fakeBackend();
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    const use = await screen.findByRole("button", { name: /ใช้คำตอบนี้/ });
+    expect((use as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("หรือพิมพ์เอง"), { target: { value: "ฟังจากงานสัมมนาของมหาวิทยาลัย" } });
+    fireEvent.click(use);
+    fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
+    fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ราคาลงเกิน 15%" }));
+    fireEvent.click(screen.getByRole("button", { name: /ตั้งตามนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ยังไม่ตั้งแผน" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ข้ามไปวันนี้/ }));
+    const card = await screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
+    const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
+    expect(saved[0]).toMatchObject({ idea_from: "other", idea_text: "ฟังจากงานสัมมนาของมหาวิทยาลัย" });
+    expect(card.querySelector('[data-part="own"]')?.textContent).toContain("ฟังจากงานสัมมนาของมหาวิทยาลัย");
+  });
+
   it("offers the checkable reasons close to what the user typed, and leaves the choice to the user", async () => {
     localStorage.setItem(AI_KEY_STORE, OWN_KEY);
     fakeBackend();

@@ -333,7 +333,7 @@ export interface Trigger {
 /** "holding" is a stock the user bought. "watching" is one they are looking at and have not bought. */
 export type Stage = "holding" | "watching";
 /** Where the idea came from, in the user's own answer. */
-export type IdeaFrom = "self" | "friend" | "social" | "research" | "ai";
+export type IdeaFrom = "self" | "friend" | "social" | "research" | "ai" | "other";
 /** What the user said they intend to do if the reason stops being true. Their plan, never Tiny's advice. */
 export interface NotePlan {
   choice: "review" | "talk" | null;
@@ -348,6 +348,8 @@ export interface Note {
   bought_on: string;
   stage?: Stage;
   idea_from?: IdeaFrom;
+  /** With idea_from "other": where the idea came from, in the user's own words. */
+  idea_text?: string;
   plan?: NotePlan;
   reasons: NotedReason[];
   /** Call back when the price is down this many percent since the purchase. */

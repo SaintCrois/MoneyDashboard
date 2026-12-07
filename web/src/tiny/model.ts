@@ -40,7 +40,13 @@ export const IDEA_SOURCES: { key: IdeaFrom; label: string }[] = [
   { key: "research", label: "บทวิเคราะห์ของโบรกเกอร์" },
   { key: "ai", label: "ถาม AI" },
 ];
-export const IDEA_LABEL = Object.fromEntries(IDEA_SOURCES.map((item) => [item.key, item.label])) as Record<IdeaFrom, string>;
+export const IDEA_LABEL = { ...Object.fromEntries(IDEA_SOURCES.map((item) => [item.key, item.label])), other: "อื่น ๆ ที่พิมพ์เอง" } as Record<IdeaFrom, string>;
+
+/** Where the idea came from, as the user said it: the option they tapped, or the words they typed. */
+export function ideaText(note: Pick<Note, "idea_from" | "idea_text">): string {
+  if (!note.idea_from) return "";
+  return note.idea_from === "other" ? (note.idea_text ?? "").trim() || IDEA_LABEL.other : IDEA_LABEL[note.idea_from];
+}
 
 /**
  * What the user intends to do if the reason stops being true. These are the user's own

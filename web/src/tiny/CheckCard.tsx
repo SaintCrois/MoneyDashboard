@@ -4,7 +4,7 @@ import { safeUrl } from "../api";
 import { movedPct, signedPct, stageWords, thaiDate, type AiAsk, type AiItem, type AiOverview, type CheckedReason, type CheckResult, type Note, type TraceStep, type Trigger } from "../tinyApi";
 import { AiAccess } from "./AiAccess";
 import { From } from "./FlowMap";
-import { type CardPart, IDEA_LABEL, planText, SHOW_PART_EVENT } from "./model";
+import { type CardPart, ideaText, planText, SHOW_PART_EVENT } from "./model";
 
 /** The result card of one check, its step log, and the preview of what would be handed to a consultant. */
 
@@ -318,7 +318,7 @@ export function TraceList({ trace, aiUsed = true }: { trace: TraceStep[]; aiUsed
 export function OwnWords({ note }: { note: Note }) {
   const plan = planText(note.plan);
   const wrongIf = (note.alerts?.typed ?? "").trim();
-  const from = note.idea_from ? IDEA_LABEL[note.idea_from] : "";
+  const from = ideaText(note);
   if (!plan && !wrongIf && !from) return null;
   return (
     <section className="tn-own" data-part="own">
@@ -562,7 +562,7 @@ export function HandoffPreview({ note, result }: { note: Note; result: CheckResu
         {note.idea_from ? (
           <>
             <dt>ลูกค้าได้ไอเดียมาจาก</dt>
-            <dd>{IDEA_LABEL[note.idea_from]}</dd>
+            <dd>{ideaText(note)}</dd>
           </>
         ) : null}
         <dt>เหตุผลที่ลูกค้าจดไว้เอง</dt>

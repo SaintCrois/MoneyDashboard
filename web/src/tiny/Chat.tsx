@@ -66,6 +66,8 @@ export function Chat({
   const [bought, setBought] = useState("");
   const [stage, setStage] = useState<Stage>("holding");
   const [ideaFrom, setIdeaFrom] = useState<IdeaFrom | null>(null);
+  /** Where the idea came from in the user's own words, when none of the offered answers fits. */
+  const [ideaTyped, setIdeaTyped] = useState("");
   const [picked, setPicked] = useState<NotedReason[]>([]);
   const [typed, setTyped] = useState("");
   /** Options the model said are close to what the user typed. The user still decides. */
@@ -181,11 +183,15 @@ export function Chat({
     setStep("idea");
   }
 
-  function chooseIdea(from: IdeaFrom) {
+  /** `own` is given when the user typed where the idea came from instead of tapping an answer. */
+  function chooseIdea(from: IdeaFrom, own = "") {
+    const typedSource = own.trim().replace(/\s+/g, " ").slice(0, 120);
+    if (from === "other" && !typedSource) return;
     setIdeaFrom(from);
+    setIdeaTyped(from === "other" ? typedSource : "");
     const fromOthers = from !== "self";
     push(
-      { from: "me", kind: "text", text: IDEA_LABEL[from] },
+      { from: "me", kind: "text", text: from === "other" ? typedSource : IDEA_LABEL[from] },
       {
         from: "tiny",
         kind: "text",
@@ -322,6 +328,7 @@ export function Chat({
       bought_on: bought,
       stage,
       ...(ideaFrom ? { idea_from: ideaFrom } : {}),
+      ...(ideaFrom === "other" && ideaTyped ? { idea_text: ideaTyped } : {}),
       ...(plan ? { plan } : {}),
       reasons: picked,
       threshold: pending.threshold,
@@ -441,6 +448,7 @@ export function Chat({
     setNote(null);
     setPending(null);
     setIdeaFrom(null);
+    setIdeaTyped("");
     setStage("holding");
     setPicked([]);
     setTyped("");
@@ -519,12 +527,33 @@ export function Chat({
     );
   } else if (step === "idea") {
     controls = (
-      <div className="tn-chips" role="group" aria-label="ได้ไอเดียมาจากไหน">
-        {IDEA_SOURCES.map((item) => (
-          <button key={item.key} type="button" className="tn-chip" onClick={() => chooseIdea(item.key)}>
-            {item.label}
+      <div className="tn-stack">
+        <div className="tn-chips" role="group" aria-label="ได้ไอเดียมาจากไหน">
+          {IDEA_SOURCES.map((item) => (
+            <button key={item.key} type="button" className="tn-chip" onClick={() => chooseIdea(item.key)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="tn-row">
+          <label className="tn-field tn-field-grow">
+            <span>หรือพิมพ์เอง</span>
+            <input
+              type="text"
+              value={ideaTyped}
+              maxLength={120}
+              placeholder="เช่น อ่านจากหนังสือ หรือฟังจากงานสัมมนา"
+              onChange={(e) => setIdeaTyped(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") chooseIdea("other", ideaTyped);
+              }}
+            />
+          </label>
+          <button type="button" className="tn-btn tn-btn-primary" disabled={!ideaTyped.trim()} onClick={() => chooseIdea("other", ideaTyped)}>
+            ใช้คำตอบนี้
+            <ArrowRight aria-hidden size={16} />
           </button>
-        ))}
+        </div>
       </div>
     );
   } else if (step === "reasons") {

@@ -1,5 +1,5 @@
 import { type IdeaFrom, type Note } from "../tinyApi";
-import { IDEA_LABEL, planText } from "./model";
+import { IDEA_LABEL, ideaText, planText } from "./model";
 
 /**
  * Counts over the records kept in this browser: which reasons were written down, where the
@@ -72,7 +72,7 @@ export function recordsAsText(notes: Note[]): string {
       [
         note.ticker,
         note.stage === "watching" ? "กำลังดู" : "ซื้อแล้ว",
-        note.idea_from ? IDEA_LABEL[note.idea_from] : "",
+        ideaText(note),
         String(note.reasons.length),
         String(note.reasons.filter((reason) => reason.typed).length),
         [note.alerts?.evidence ? "ตัวเลขเปลี่ยน" : "", note.alerts?.news ? "มีข่าว" : "", (note.alerts?.typed ?? "").trim()].filter(Boolean).join(" และ "),
