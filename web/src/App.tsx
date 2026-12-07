@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Bell, LayoutDashboard, ListChecks, MessageCircle, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
+import { Bell, Building2, LayoutDashboard, ListChecks, MessageCircle, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
 import { type Level } from "./api";
 import { useRoute, useStored } from "./hooks";
 import { StockPage } from "./pages/Stock";
 import { NewsPage } from "./pages/News";
 import { AlertsPage } from "./pages/Alerts";
 import { SettingsPage } from "./pages/Settings";
-import { TinyHowPage, TinyNotesPage, TinyPage } from "./pages/Tiny";
+import { TinyCheckPage, TinyHowPage, TinyNotesPage, TinyPage, TinyTrinityPage } from "./pages/Tiny";
 import { Mascot } from "./Mascot";
 import { isNote } from "./tinyApi";
 
@@ -29,6 +29,7 @@ function recordedTickers(): string[] {
 const NAV = [
   { key: "", label: "ไทนี่", icon: MessageCircle },
   { key: "notes", label: "ภาพรวม", icon: LayoutDashboard },
+  { key: "trinity", label: "Trinity", icon: Building2 },
   { key: "how", label: "ระบบ", icon: ListChecks },
   { key: "news", label: "ข่าววันนี้", icon: Newspaper },
   { key: "alerts", label: "แจ้งเตือน", icon: Bell },
@@ -68,7 +69,8 @@ export function App() {
 
   const section = route[0] ?? "";
   // Old links to the holdings page land on the dashboard that replaced it.
-  const navKey = section === "stock" || section === "holdings" ? "notes" : section;
+  // The full view of one check belongs to the chat it was opened from.
+  const navKey = section === "stock" || section === "holdings" ? "notes" : section === "check" ? "" : section;
   // Read again on every page change, so a stock recorded in the chat shows up on the other pages.
   const holdings = useMemo(recordedTickers, [route.join("/")]);
 
@@ -89,6 +91,10 @@ export function App() {
     page = <TinyNotesPage />;
   } else if (section === "how") {
     page = <TinyHowPage />;
+  } else if (section === "trinity") {
+    page = <TinyTrinityPage />;
+  } else if (section === "check") {
+    page = <TinyCheckPage />;
   } else {
     page = <TinyPage />;
   }

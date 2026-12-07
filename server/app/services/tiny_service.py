@@ -520,4 +520,28 @@ def apply_ai(result: dict, ai: dict) -> dict:
     return result
 
 
-__all__ = ["apply_ai", "reason_options", "check_thesis", "typed_reason_id", "PriceDataUnavailable", "CHANGE_THRESHOLD", "STATUS_LABELS"]
+# A stock the user is watching has no purchase day: the same check runs from the day they
+# started watching, and every sentence this module wrote says so.
+WATCHING_WORDS = (("วันที่ซื้อ", "วันที่เริ่มดู"), ("ในช่วงที่ถือ", "ในช่วงที่ดูอยู่"))
+
+
+def reword_for_watching(value, _key: str = ""):
+    """The same result with "the purchase day" written as "the day you started watching".
+
+    Only sentences written by this code are touched. News items (anything with a ``url``)
+    and everything the model wrote (``ai``) are returned as they are.
+    """
+    if isinstance(value, dict):
+        if "url" in value:
+            return value
+        return {key: (item if key == "ai" else reword_for_watching(item, key)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [reword_for_watching(item, _key) for item in value]
+    if isinstance(value, str):
+        for old, new in WATCHING_WORDS:
+            value = value.replace(old, new)
+    return value
+
+
+__all__ = ["apply_ai", "reason_options", "check_thesis", "typed_reason_id", "reword_for_watching", "PriceDataUnavailable",
+           "CHANGE_THRESHOLD", "STATUS_LABELS"]

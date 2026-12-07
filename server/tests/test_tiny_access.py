@@ -121,3 +121,93 @@ def test_no_cookie_is_ever_set_and_there_is_no_login(client, monkeypatch):
     assert client.post("/api/tiny/login", json={"code": CODE}).status_code in (404, 405)
     told = client.get("/api/tiny/session").json()
     assert told["code_required"] is True and told["can_ask"] is True and "signed_in" not in told
+
+
+# ---- a visitor's own provider key ------------------------------------------------------------
+
+OWN_KEY = "visitor-own-key-made-up-for-tests-0001"      # the right shape, not a real key
+NEWS_CHECK = {"ticker": "AOT", "bought_on": "2026-01-05", "as_of": "2026-05-11", "reason_ids": ["business:tourism"],
+              "drop_threshold_pct": 15}
+
+
+def _own_key_setup(monkeypatch, calls, seen_keys):
+    from app.api import tiny as api
+
+    def with_key(key):
+        seen_keys.append(key)
+        model = _model(calls)
+        model.own_key = True
+        return model
+
+    monkeypatch.setattr(api, "gemini_with_key", with_key)
+    monkeypatch.setattr(api, "gemini_from_env", lambda: None)            # the server has no key of its own
+    monkeypatch.setattr(api, "rank_news", lambda company, articles, limit, level: [{"article": {
+        "id": 1, "title": "AOT passenger numbers fall", "summary": "", "source": "Test Post", "url": "https://x.example/1",
+        "published_at": "2026-03-14T09:00:00+07:00"}}])
+
+
+def test_a_visitor_with_their_own_key_needs_no_team_code_and_spends_none_of_the_teams_allowance(client, db, monkeypatch):
+    monkeypatch.setenv(access.CODE_ENV, CODE)
+    monkeypatch.setenv(reader.DAILY_ENV, "0")                 # the team's allowance is used up
+    calls, seen = [], []
+    _own_key_setup(monkeypatch, calls, seen)
+    before = reader.usage_today(db)["calls"]
+    plain = client.post("/api/tiny/check", json=NEWS_CHECK).json()
+    assert plain["ai"]["state"] == "off" and calls == []     # nothing is read unless the person asks
+    answer = client.post("/api/tiny/check", json={**NEWS_CHECK, "ai_key": OWN_KEY})
+    assert answer.status_code == 200 and seen == [OWN_KEY] and len(calls) == 1
+    assert answer.json()["ai"]["state"] in ("called", "stored")
+    assert OWN_KEY not in answer.text                          # the key is never sent back
+    assert reader.usage_today(db)["calls"] == before          # and the team's counter did not move
+
+
+def test_a_key_of_the_wrong_shape_is_refused_before_anything_runs(client, monkeypatch):
+    calls, seen = [], []
+    _own_key_setup(monkeypatch, calls, seen)
+    for bad in ("short", "has spaces in the middle of it 123456", "x" * 201, "semi;colon;semi;colon;semi;colon"):
+        assert client.post("/api/tiny/check", json={**NEWS_CHECK, "ai_key": bad}).status_code == 422, bad
+    assert seen == [] and calls == []
+
+
+def test_the_provider_refusing_a_key_is_told_apart_from_a_used_up_allowance(monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    from app.services import tiny_ai
+
+    def refuse(code):
+        def urlopen(request, timeout):
+            raise HTTPError(request.full_url, code, "refused", {}, io.BytesIO(b"the provider's own words"))
+        return urlopen
+
+    model = tiny_ai.gemini_with_key(OWN_KEY)
+    assert model is not None and model.own_key is True and tiny_ai.gemini_with_key("nope") is None
+    for code, why in ((400, "key"), (403, "key"), (429, "quota"), (500, "other")):
+        monkeypatch.setattr(tiny_ai, "urlopen", refuse(code))
+        reading = tiny_ai.read_news(REASONS, NEWS, model)
+        assert reading["state"] == "failed" and reading["error"] == tiny_ai.FAILED_NOTES[why], code
+        assert OWN_KEY not in str(reading)
+
+
+def test_session_says_a_visitor_may_bring_a_key_and_stats_can_be_counted(client):
+    told = client.get("/api/tiny/session").json()
+    assert told["own_key"]["allowed"] is True and told["own_key"]["model"]
+    stats = client.get("/api/tiny/stats").json()
+    assert {"calls", "daily_limit"} <= set(stats["today"]) and {"readings", "sentences_cut", "cut_by_reason"} <= set(stats["stored"])
+
+
+def test_a_watched_stock_is_worded_from_the_day_the_user_started_watching(client):
+    held = client.post("/api/tiny/check", json={**CHECK, "alerts": {"evidence": True}}).json()
+    watched = client.post("/api/tiny/check", json={**CHECK, "alerts": {"evidence": True}, "stage": "watching"}).json()
+    assert any("วันที่ซื้อ" in t["label"] for t in held["triggers"])
+    labels = " ".join(t["label"] for t in watched["triggers"])
+    assert "วันที่เริ่มดู" in labels and "วันที่ซื้อ" not in labels
+    assert watched["rule"] == held["rule"] and [r["status"] for r in watched["reasons"]] == [r["status"] for r in held["reasons"]]
+
+
+def test_rewording_leaves_news_and_model_text_alone():
+    from app.services.tiny_service import reword_for_watching
+    result = {"note": "นับจากวันที่ซื้อ", "news": [{"title": "ข่าวเรื่องวันที่ซื้อหุ้นคืน", "url": "https://x.example/2"}],
+              "ai": {"brief": {"summary": "ข่าวพูดถึงวันที่ซื้อ"}}, "rows": ["ในช่วงที่ถือ"]}
+    out = reword_for_watching(result)
+    assert out["note"] == "นับจากวันที่เริ่มดู" and out["rows"] == ["ในช่วงที่ดูอยู่"]
+    assert out["news"] == result["news"] and out["ai"] == result["ai"]

@@ -6,8 +6,10 @@ import { StockLogo } from "../pages/shared";
 import {
   checkProblem,
   signedPct,
+  stageWords,
   thaiDate,
   tinyApi,
+  type AiAsk,
   type CheckResult,
   type Demo,
   type Note,
@@ -15,6 +17,7 @@ import {
   type OverviewHolding,
 } from "../tinyApi";
 import { CheckCard, DataPill, SourceLink, Triggers } from "./CheckCard";
+import { sharedReasons } from "./insight";
 import { OUTLETS_KEY } from "./model";
 
 /**
@@ -60,7 +63,7 @@ function MoveChart({ holding }: { holding: OverviewHolding }) {
   const mid = Math.floor((n - 1) / 2);
   return (
     <figure className="tn-ov-chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`กราฟ ${holding.ticker} เทียบกับตลาดและหุ้นกลุ่มเดียวกัน ตั้งแต่วันที่ซื้อ`}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`กราฟ ${holding.ticker} เทียบกับตลาดและหุ้นกลุ่มเดียวกัน ตั้งแต่${stageWords(holding.stage).day}`}>
         {ticks.map((v) => (
           <g key={v}>
             <line className={v === 0 ? "tn-ov-zero" : "tn-ov-grid"} x1={L} x2={W - R} y1={y(v)} y2={y(v)} />
@@ -106,12 +109,12 @@ function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; n
   });
   const others = holding.bars.slice(1);
 
-  function check(aiCode?: string): Promise<void> {
-    if (aiCode === undefined) setFull({ status: "loading" });
-    return tinyApi.check(note, asOf, outlets, aiCode).then(
+  function check(ask?: AiAsk): Promise<void> {
+    if (ask === undefined) setFull({ status: "loading" });
+    return tinyApi.check(note, asOf, outlets, ask).then(
       (result) => setFull({ status: "ready", result }),
       (error: unknown) => {
-        if (aiCode !== undefined) throw error;
+        if (ask !== undefined) throw error;
         setFull({ status: "error", problem: checkProblem(error) });
       },
     );
@@ -125,7 +128,8 @@ function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; n
           <div>
             <h2>{holding.ticker}</h2>
             <p className="tn-ov-label">
-              ตั้งแต่วันที่ซื้อ {thaiDate(holding.period.start)} ถึง {thaiDate(holding.period.end)}
+              {holding.stage === "watching" ? "ยังไม่ซื้อ กำลังดูอยู่ " : ""}ตั้งแต่{stageWords(holding.stage).day} {thaiDate(holding.period.start)} ถึง{" "}
+              {thaiDate(holding.period.end)}
             </p>
           </div>
         </div>
@@ -200,7 +204,7 @@ function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; n
       {full.status === "error" ? <p className="tn-fine">{full.problem}</p> : null}
       {full.status === "ready" ? (
         <div className="tn-note">
-          <CheckCard note={note} result={full.result} onAskAi={(code) => check(code)} startOpen />
+          <CheckCard note={note} result={full.result} onAskAi={(ask) => check(ask)} variant="full" />
         </div>
       ) : null}
     </section>
@@ -296,6 +300,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
   if (!data) return <p className="tn-panel">รวมข้อมูลไม่สำเร็จ ลองเปิดหน้านี้ใหม่อีกครั้ง</p>;
 
   const failed = data.holdings.filter((h) => "error" in h);
+  const shared = sharedReasons(notes);
   // A real row to explain the "ต่างตลาด" column with: the one being looked at.
   const marketBar = current?.bars.find((bar) => bar.key === "market");
   const marketGap = current?.gaps.find((gap) => gap.key === "market");
@@ -313,7 +318,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
         </div>
         <div>
           <dd>{data.totals.changed_reasons}</dd>
-          <dt>เหตุผลที่ข้อมูลต่างจากวันที่ซื้อ</dt>
+          <dt>เหตุผลที่ข้อมูลต่างจากวันที่จด</dt>
         </div>
         <div>
           <dd>{data.totals.related_news.toLocaleString("th-TH")}</dd>
@@ -323,6 +328,19 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
       <p className="tn-fine tn-ov-asof">
         ข้อมูลถึง {thaiDate(data.as_of)} <DataPill mode={data.data_mode} /> {data.note}
       </p>
+      {shared.length ? (
+        <section className="tn-panel tn-ov-shared" aria-label="เหตุผลที่หุ้นหลายตัวของคุณพึ่งร่วมกัน">
+          <h2>เหตุผลที่หุ้นหลายตัวของคุณพึ่งร่วมกัน</h2>
+          <ul>
+            {shared.map((row) => (
+              <li key={row.label}>
+                <b>{row.label}</b> {row.count} ตัว: {row.tickers.join(" ")}
+              </li>
+            ))}
+          </ul>
+          <p className="tn-fine">ถ้าเหตุผลข้อเดียวไม่จริงขึ้นมา หุ้นทุกตัวในแถวนั้นถูกกระทบพร้อมกัน เป็นการนับจากสิ่งที่คุณจด ไม่ใช่คำแนะนำ</p>
+        </section>
+      ) : null}
 
       <div className="tn-ov-main">
         {current && noteOf(current.id) ? (
@@ -339,7 +357,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
         ) : null}
 
         <section className="tn-panel tn-ov-list">
-          <h2>หุ้นที่จดไว้ทั้งหมด ตั้งแต่วันที่ซื้อ</h2>
+          <h2>หุ้นที่จดไว้ทั้งหมด ตั้งแต่วันที่ซื้อหรือเริ่มดู</h2>
           <div className="tn-ov-scroll">
             <table className="tn-ov-table">
               <thead>
@@ -366,7 +384,9 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                           <button type="button" onClick={() => setPicked(h.id)}>
                             {h.ticker}
                           </button>
-                          <span>ซื้อ {thaiDate(h.bought_on)}</span>
+                          <span>
+                            {h.stage === "watching" ? "ยังไม่ซื้อ เริ่มดู" : "ซื้อ"} {thaiDate(h.bought_on)}
+                          </span>
                         </span>
                       </th>
                       <Heat value={h.change_pct} />

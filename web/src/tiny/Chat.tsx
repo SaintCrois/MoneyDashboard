@@ -1,22 +1,29 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Plus, RotateCcw } from "lucide-react";
+import { ArrowRight, Plus, RotateCcw, Sparkles } from "lucide-react";
 import { Mascot } from "../Mascot";
 import { useStored } from "../hooks";
-import { checkProblem, movedPct, thaiDate, tinyApi, type CheckResult, type Demo, type DemoStock, type Note, type NoteAlerts, type NotedReason, type ReasonOption } from "../tinyApi";
+import { checkProblem, forStage, stageWords, thaiDate, tinyApi, type AiAsk, type AiSession, type CheckResult, type Demo, type DemoStock, type IdeaFrom, type Note, type NoteAlerts, type NotedReason, type NotePlan, type ReasonOption, type Stage } from "../tinyApi";
+import { AiAccess } from "./AiAccess";
 import { CheckCard, DataPill, HandoffPreview } from "./CheckCard";
-import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
+import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, FULL_CHECK_KEY, IDEA_LABEL, IDEA_SOURCES, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, PLAN_CHOICES, planText, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
 
-/** The chat with Tiny: a fixed script that records a purchase and then runs the check. */
+/**
+ * The chat with Tiny: a fixed script that records a purchase (or a stock being watched) and
+ * then runs the check.
+ *
+ * It is written for LINE: every question is a short message answered with one tap or a few
+ * typed words, and the result is one small card. Anything bigger opens as a web page.
+ */
 
 export const OPENING: Msg[] = [
   {
     id: 1,
     from: "tiny",
     kind: "text",
-    text: "สวัสดี ไทนี่เป็นระบบอัตโนมัติ ช่วยจดว่าคุณซื้อหุ้นเพราะอะไร แล้วกลับมาเช็กเหตุผลนั้นให้ตอนราคาลง",
+    text: "สวัสดี ไทนี่เป็นระบบอัตโนมัติ ช่วยจดว่าคุณซื้อหรือสนใจหุ้นเพราะอะไร แล้วกลับมาเช็กเหตุผลนั้นให้เมื่อสัญญาณที่คุณตั้งไว้เกิดขึ้น",
     sub: "ไทนี่ไม่แนะนำให้ซื้อ ขาย หรือถือ",
   },
-  { id: 2, from: "tiny", kind: "text", text: "เพิ่งซื้อหุ้นตัวไหนมา" },
+  { id: 2, from: "tiny", kind: "text", text: "ซื้อหรือกำลังดูหุ้นตัวไหนอยู่" },
 ];
 
 /** Clock time as "09:41", for the stamp beside a bubble. */
@@ -27,6 +34,13 @@ function clock(): string {
 /** Tiny's picture beside a bubble. Later bubbles in the same run keep the space but not the picture. */
 function TinyFace({ show }: { show: boolean }) {
   return <span className={`tn-msg-face${show ? " is-shown" : ""}`}>{show ? <Mascot size={26} plain /> : null}</span>;
+}
+
+/** What was chosen at the "what would make this wrong, and when to come back" step, kept until the plan is set. */
+interface Pending {
+  threshold: number;
+  alerts: NoteAlerts;
+  chosen: string[];
 }
 
 export function Chat({
@@ -50,16 +64,24 @@ export function Chat({
   const [stock, setStock] = useState<DemoStock | null>(null);
   const [options, setOptions] = useState<ReasonOption[] | null>(null);
   const [bought, setBought] = useState("");
+  const [stage, setStage] = useState<Stage>("holding");
+  const [ideaFrom, setIdeaFrom] = useState<IdeaFrom | null>(null);
   const [picked, setPicked] = useState<NotedReason[]>([]);
   const [typed, setTyped] = useState("");
+  /** Options the model said are close to what the user typed. The user still decides. */
+  const [suggested, setSuggested] = useState<string[]>([]);
+  const [matchOpen, setMatchOpen] = useState(false);
   // The levels are typed, so they are kept as text; the numbers below are null while a field is not usable.
   const [dropText, setDropText] = useState("");
   const [riseText, setRiseText] = useState(String(DEFAULT_RISE_PCT));
   const [monthsText, setMonthsText] = useState(String(DEFAULT_MONTHS));
   const [extras, setExtras] = useState<ExtraSignal[]>([]);
   const [ownSignal, setOwnSignal] = useState("");
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [ownPlan, setOwnPlan] = useState("");
   const [note, setNote] = useState<Note | null>(null);
   const [asOf, setAsOf] = useState("");
+  const [session, setSession] = useState<Pick<AiSession, "ai_connected" | "code_required">>({ ai_connected: true, code_required: true });
   const [, setLast] = useStored<LastCheck | null>("tiny.lastCheck", null);
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
   const startedAt = useRef(0);
@@ -70,9 +92,18 @@ export function Chat({
   const lastDay = demo.price_days.last ?? undefined;
   const lastRef = useRef<HTMLDivElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
+  const words = stageWords(stage);
 
   const push = (...items: Without<Msg, "id">[]) =>
     setMsgs((current) => [...current, ...items.map((item) => ({ ...item, id: nextId.current++, at: clock() }) as Msg)]);
+
+  // What asking for AI takes on this server. Unknown is treated as "a code is needed".
+  useEffect(() => {
+    tinyApi.session().then(
+      (told) => setSession({ ai_connected: told.ai_connected, code_required: told.code_required }),
+      () => undefined,
+    );
+  }, []);
 
   // Only the thread scrolls, inside its own frame; the page stays still.
   // A result card is brought to the top of the thread so it can be read from its first line.
@@ -91,11 +122,11 @@ export function Chat({
       ticker: stock?.ticker ?? null,
       bought: stock && step !== "stock" ? bought : null,
       reasons: picked,
-      threshold: note?.threshold ?? null,
+      threshold: note?.threshold ?? pending?.threshold ?? null,
       step,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stock, bought, picked, note, step]);
+  }, [stock, bought, picked, note, pending, step]);
 
   /** Run a backend call and report how long it took and what came back. */
   function timed<T>(label: string, run: () => Promise<T>, describe: (data: T) => string): Promise<T> {
@@ -118,8 +149,10 @@ export function Chat({
     onBehind({ result: null });
     setStock(choice);
     setBought(choice.window.start);
+    setStage("holding");
     setOptions(null);
     setPicked([]);
+    setSuggested([]);
     timed(
       `GET /api/tiny/reasons/${choice.ticker}`,
       () => tinyApi.reasons(choice.ticker),
@@ -129,16 +162,38 @@ export function Chat({
       .catch(() => mine === choiceNo.current && setOptions([]));
     push(
       { from: "me", kind: "text", text: choice.ticker },
-      { from: "tiny", kind: "text", text: `ซื้อ ${choice.ticker} วันไหน`, sub: firstDay && lastDay ? `ต้นแบบมีราคาตั้งแต่ ${thaiDate(firstDay)} ถึง ${thaiDate(lastDay)}` : undefined },
+      {
+        from: "tiny",
+        kind: "text",
+        text: `${choice.ticker} ซื้อแล้ว หรือยังดูอยู่ และเริ่มวันไหน`,
+        sub: firstDay && lastDay ? `ต้นแบบมีราคาตั้งแต่ ${thaiDate(firstDay)} ถึง ${thaiDate(lastDay)}` : undefined,
+      },
     );
     setStep("bought");
   }
 
   function confirmBought() {
-    if (!bought) return;
+    if (!bought || !stock) return;
     push(
-      { from: "me", kind: "text", text: `ซื้อ ${thaiDate(bought)}` },
-      { from: "tiny", kind: "text", text: "ซื้อเพราะอะไร เลือกได้หลายข้อ", sub: "ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เหตุผลของตัวเองก็ได้" },
+      { from: "me", kind: "text", text: stage === "watching" ? `ยังไม่ซื้อ เริ่มดู ${thaiDate(bought)}` : `ซื้อ ${thaiDate(bought)}` },
+      { from: "tiny", kind: "text", text: `ได้ไอเดียเรื่อง ${stock.ticker} มาจากไหน`, sub: "ตอบตามจริงได้เลย ไทนี่ไม่ตัดสิน" },
+    );
+    setStep("idea");
+  }
+
+  function chooseIdea(from: IdeaFrom) {
+    setIdeaFrom(from);
+    const fromOthers = from !== "self";
+    push(
+      { from: "me", kind: "text", text: IDEA_LABEL[from] },
+      {
+        from: "tiny",
+        kind: "text",
+        text: stage === "watching" ? "สนใจเพราะอะไร เลือกได้หลายข้อ" : "ซื้อเพราะอะไร เลือกได้หลายข้อ",
+        sub: fromOthers
+          ? "เลือกเหตุผลที่คุณเชื่อเอง ไม่ใช่แค่ที่เขาบอกมา ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เองก็ได้"
+          : "ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เหตุผลของตัวเองก็ได้",
+      },
     );
     setStep("reasons");
   }
@@ -151,12 +206,49 @@ export function Chat({
     );
   }
 
-  function addTyped() {
+  /** Keep what the user typed as a reason in their own words. Returns the cleaned text, or "" when empty. */
+  function addTyped(): string {
     const text = typed.trim().replace(/\s+/g, " ").slice(0, 200);
-    if (!text) return;
+    if (!text) return "";
     setPicked((current) => (current.some((r) => r.text === text) ? current : [...current, { id: `typed:${text}`, text, typed: true }]));
     setTyped("");
+    return text;
   }
+
+  /**
+   * Ask the model which checkable options are close to the typed reason. The typed words are
+   * kept either way, and the user is the one who picks: nothing is selected for them.
+   */
+  function askMatch(ask: AiAsk): Promise<void> {
+    const text = typed.trim().replace(/\s+/g, " ").slice(0, 200);
+    if (!stock || !text) return Promise.resolve();
+    return timed(
+      "POST /api/tiny/match ขอให้ AI จับคู่เหตุผลที่พิมพ์",
+      () => tinyApi.match(stock.ticker, text, ask),
+      (data) => `ได้ข้อที่ใกล้เคียง ${data.options.length} ข้อ`,
+    ).then((data) => {
+      if (data.locked) throw new Error("ต้องใส่รหัสของทีม หรือใช้คีย์ AI ของคุณเอง");
+      if (data.used_up) throw new Error("วันนี้ใช้ AI ครบจำนวนที่ตั้งไว้แล้ว");
+      if (data.error) throw new Error(data.error);
+      if (!data.connected) throw new Error("เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI");
+      addTyped();
+      setMatchOpen(false);
+      setSuggested(data.options.map((option) => option.id));
+      push(
+        { from: "me", kind: "text", text },
+        data.options.length
+          ? {
+              from: "tiny",
+              kind: "text",
+              text: `ที่คุณพิมพ์ใกล้กับข้อ ${data.options.map((option) => `"${option.text}"`).join(" และ ")} กดเลือกได้ถ้าตรงกับที่คุณคิด`,
+              sub: "AI ช่วยจับคู่ให้เท่านั้น คุณเป็นคนเลือก ข้อความที่พิมพ์ไทนี่เก็บไว้ด้วย",
+            }
+          : { from: "tiny", kind: "text", text: "AI ไม่พบข้อที่ตรวจได้ที่ตรงกับที่คุณพิมพ์ ไทนี่เก็บไว้ตามที่พิมพ์", sub: "ข้อที่พิมพ์เอง ไทนี่ยังเช็กให้ไม่ได้" },
+      );
+    });
+  }
+
+  const kindOf = (reason: NotedReason) => options?.find((option) => option.id === reason.id)?.kind;
 
   function confirmReasons() {
     if (!picked.length) return;
@@ -164,26 +256,30 @@ export function Chat({
     const watch = picked
       .map((reason) => {
         const option = options?.find((o) => o.id === reason.id);
-        return option ? `${reason.text}: ${option.how_checked}` : `${reason.text}: ไทนี่เก็บไว้ตามที่พิมพ์ ยังเช็กให้ไม่ได้`;
+        return option ? `${reason.text}: ${forStage(option.how_checked, stage)}` : `${reason.text}: ไทนี่เก็บไว้ตามที่พิมพ์ ยังเช็กให้ไม่ได้`;
       })
       .join(" / ");
+    // What can prove a reason wrong depends on its kind: a figure for a number-based reason, news for a business one.
+    const ready: ExtraSignal[] = [];
+    if (picked.some((reason) => kindOf(reason) === "metric")) ready.push("evidence");
+    if (picked.some((reason) => kindOf(reason) === "news")) ready.push("news");
+    setExtras(ready);
     push(
       { from: "me", kind: "text", text: picked.map((r) => r.text).join(" กับ ") },
-      { from: "tiny", kind: "text", text: "จดแล้ว วันที่ราคาลง ไทนี่จะเอาแต่ละข้อมาเทียบกับข้อมูลแบบนี้", sub: watch },
+      { from: "tiny", kind: "text", text: "จดแล้ว ไทนี่จะเอาแต่ละข้อมาเทียบกับข้อมูลแบบนี้", sub: watch },
       {
         from: "tiny",
         kind: "text",
-        text: "ให้ไทนี่กลับมาเช็กเมื่อไร เลือกได้หลายอย่าง",
-        sub: "ราคาลงเป็นแค่สัญญาณหนึ่ง เหตุผลอาจเปลี่ยนโดยที่ราคายังไม่ลงก็ได้",
+        text: "อะไรจะทำให้เหตุผลนี้ไม่จริง และให้ไทนี่กลับมาเมื่อไร",
+        sub: "เลือกได้หลายอย่าง ราคาลงเป็นแค่สัญญาณหนึ่ง เหตุผลอาจเปลี่ยนโดยที่ราคายังไม่ลงก็ได้",
       },
     );
     setStep("rule");
   }
 
-  /** Save the purchase with the signals to come back on: the fall the user picked, plus any extras. */
-  function saveRule(threshold: number, extras: ExtraSignal[], own: string, risePct = DEFAULT_RISE_PCT, months = DEFAULT_MONTHS) {
+  /** Keep what would make the reasons wrong and when to come back, then ask for the user's own plan. */
+  function confirmRule(threshold: number, extras: ExtraSignal[], own: string, risePct = DEFAULT_RISE_PCT, months = DEFAULT_MONTHS) {
     if (!stock) return;
-    const seconds = Math.max(1, Math.round((Date.now() - startedAt.current) / 1000));
     const typedSignal = own.trim().replace(/\s+/g, " ").slice(0, 200);
     const alerts: NoteAlerts = {
       evidence: extras.includes("evidence"),
@@ -192,40 +288,64 @@ export function Chat({
       every_months: extras.includes("time") ? months : null,
       typed: typedSignal || null,
     };
-    const saved: Note = {
-      id: `${stock.ticker}-${Date.now()}`,
-      ticker: stock.ticker,
-      name: stock.name,
-      bought_on: bought,
-      reasons: picked,
-      threshold,
-      alerts,
-      created_at: new Date().toISOString(),
-      seconds,
-    };
     const said: Record<ExtraSignal, string> = {
       evidence: "ตัวเลขของเหตุผลเปลี่ยน",
       news: "มีข่าวที่เกี่ยวกับเหตุผล",
       rise: `ราคาขึ้นเกิน ${risePct}%`,
       time: `ครบทุก ${months} เดือน`,
     };
-    const chosen = [`ราคาลงเกิน ${threshold}%`, ...EXTRA_SIGNALS.filter((signal) => extras.includes(signal.key)).map((signal) => said[signal.key])];
-    if (typedSignal) chosen.push(typedSignal);
+    // First what would make the reasons wrong, then the moments to come back at.
+    const wrongIf = [extras.includes("evidence") ? said.evidence : "", extras.includes("news") ? said.news : "", typedSignal].filter(Boolean);
+    const comeBack = [`ราคาลงเกิน ${threshold}%`, extras.includes("rise") ? said.rise : "", extras.includes("time") ? said.time : ""].filter(Boolean);
+    const all = [...wrongIf, ...comeBack];
+    setPending({ threshold, alerts, chosen: all });
+    push(
+      { from: "me", kind: "text", text: all.join(" / ") },
+      {
+        from: "tiny",
+        kind: "text",
+        text: "ถ้าวันหนึ่งเหตุผลนี้ไม่จริงแล้ว คุณตั้งใจจะทำอะไร",
+        sub: "เป็นแผนของคุณเอง ไทนี่จะทวนให้ในวันที่เช็ก ไม่ได้แนะนำว่าควรทำอะไร",
+      },
+    );
+    setStep("plan");
+  }
+
+  /** Save the record with the user's own plan (or none). Everything stays in this browser. */
+  function savePlan(plan: NotePlan | null) {
+    if (!stock || !pending) return;
+    const seconds = Math.max(1, Math.round((Date.now() - startedAt.current) / 1000));
+    const saved: Note = {
+      id: `${stock.ticker}-${Date.now()}`,
+      ticker: stock.ticker,
+      name: stock.name,
+      bought_on: bought,
+      stage,
+      ...(ideaFrom ? { idea_from: ideaFrom } : {}),
+      ...(plan ? { plan } : {}),
+      reasons: picked,
+      threshold: pending.threshold,
+      alerts: pending.alerts,
+      created_at: new Date().toISOString(),
+      seconds,
+    };
+    const typedSignal = pending.alerts.typed;
     setNote(saved);
     setAsOf(stock.window.end > bought ? stock.window.end : "");
     onSaved(saved);
     push(
-      { from: "me", kind: "text", text: chosen.join(" / ") },
+      { from: "me", kind: "text", text: planText(plan ?? undefined) || "ยังไม่ตั้งแผน" },
       {
         from: "tiny",
         kind: "text",
-        text: `จดให้แล้ว ไทนี่จะกลับมาหาคุณเมื่ออย่างใดอย่างหนึ่งใน ${chosen.length} ข้อนี้เกิดขึ้นกับ ${stock.ticker}`,
+        text: `จดให้แล้ว ไทนี่จะกลับมาหาคุณเมื่ออย่างใดอย่างหนึ่งใน ${pending.chosen.length} ข้อนี้เกิดขึ้นกับ ${stock.ticker}`,
         sub: `${typedSignal ? "ข้อที่คุณพิมพ์เอง ไทนี่เก็บไว้ให้เห็นทุกครั้งที่เช็ก แต่ยังเฝ้าดูให้ไม่ได้ " : ""}ใช้เวลาจด ${seconds} วินาที`,
+        link: { href: "#/notes", label: "เปิดภาพรวมของหุ้นที่จดไว้ในเว็บ" },
       },
       {
         from: "tiny",
         kind: "text",
-        text: "ของจริงไทนี่จะทักมาเองในวันนั้น ในต้นแบบนี้ให้คุณข้ามวันเอง ลองข้ามไปวันที่ราคาลงดู",
+        text: "ของจริงไทนี่จะทักมาเองในวันนั้น ในต้นแบบนี้ให้คุณข้ามวันเอง ลองข้ามไปวันที่สัญญาณเกิดดู",
       },
     );
     setStep("saved");
@@ -235,27 +355,28 @@ export function Chat({
     if (note) void runCheckFor(note, asOf);
   }
 
-  /** Check one recorded purchase as of one day. Also used to repeat a card's own check. */
   /**
-   * Check one recorded purchase as of one day. `aiCode` is passed only when the person asked
-   * for the AI reading on a card; a wrong code is handed back to that card, not to the chat.
+   * Check one record as of one day. `ask` is passed only when the person asked for the AI
+   * reading on a card; a refusal is handed back to that card, not to the chat.
    */
-  function runCheckFor(note: Note, asOf: string, aiCode?: string): Promise<void> {
+  function runCheckFor(note: Note, asOf: string, ask?: AiAsk): Promise<void> {
     if (!asOf) return Promise.resolve();
     if (asOf <= note.bought_on) {
-      push({ from: "tiny", kind: "text", text: "วันที่เช็กต้องอยู่หลังวันที่ซื้อ ลองเลือกวันใหม่" });
+      push({ from: "tiny", kind: "text", text: `วันที่เช็กต้องอยู่หลัง${stageWords(note.stage).day} ลองเลือกวันใหม่` });
       return Promise.resolve();
     }
-    const asking = aiCode !== undefined;
+    const asking = ask !== undefined;
     push({ from: "me", kind: "text", text: asking ? "ให้ AI อ่านข่าวของการเช็กนี้" : `ข้ามไป ${thaiDate(asOf)}` });
     setStep("checking");
     return timed(
       asking ? "POST /api/tiny/check พร้อมขอให้ AI อ่าน" : "POST /api/tiny/check",
-      () => tinyApi.check(note, asOf, outlets, aiCode),
-      (result) => `ราคา${movedPct(result.rule.change_pct)} ทำครบ ${result.trace.length} ขั้น`,
+      () => tinyApi.check(note, asOf, outlets, ask),
+      (result) => `ทำครบ ${result.trace.length} ขั้น`,
     )
       .then((result) => {
-        const { change_pct: change, hit, threshold_pct: threshold } = result.rule;
+        const fired = (result.triggers ?? []).filter((trigger) => trigger.state === "fired").length;
+        const { hit, threshold_pct: threshold } = result.rule;
+        const happened = result.triggers?.length ? fired > 0 : hit;
         onBehind({ result });
         setLast({
           ticker: result.ticker,
@@ -270,9 +391,11 @@ export function Chat({
             kind: "text",
             text: asking
               ? "AI อ่านข่าวแล้ว ผลเช็กพร้อมความเห็นของ AI อยู่ข้างล่าง"
-              : hit
-              ? `${result.ticker} ${movedPct(change)} นับจากวันที่คุณซื้อ เกิน ${threshold}% ที่ตั้งไว้ ไทนี่เลยเอาเหตุผลที่จดไว้มาเช็กให้`
-              : `${result.ticker} ${movedPct(change)} ยังไม่ถึงระดับ ${threshold}% ที่ตั้งไว้ ของจริงไทนี่จะยังไม่ทัก แต่ต้นแบบเปิดผลเช็กให้ดูได้`,
+              : happened
+                ? result.triggers?.length
+                  ? `สัญญาณที่คุณตั้งไว้กับ ${result.ticker} เกิดขึ้นแล้ว ${fired} ข้อ ไทนี่เลยเอาเหตุผลที่จดไว้มาเช็กให้`
+                  : `${result.ticker} ถึงระดับ ${threshold}% ที่ตั้งไว้ ไทนี่เลยเอาเหตุผลที่จดไว้มาเช็กให้`
+                : `ยังไม่มีสัญญาณข้อไหนของ ${result.ticker} เกิดขึ้น ของจริงไทนี่จะยังไม่ทัก แต่ต้นแบบเปิดผลเช็กให้ดูได้`,
           },
           { from: "tiny", kind: "card", note, result },
         );
@@ -286,6 +409,16 @@ export function Chat({
         push({ from: "tiny", kind: "text", text: checkProblem(error) });
         setStep("saved");
       });
+  }
+
+  /** Open one check on the full page, the way a LINE message opens the web. The page shows exactly this result. */
+  function openFull(cardNote: Note, result: CheckResult) {
+    try {
+      localStorage.setItem(FULL_CHECK_KEY, JSON.stringify({ note: cardNote, result }));
+    } catch {
+      /* storage unavailable: the full page will say there is nothing to show */
+    }
+    window.location.hash = "#/check";
   }
 
   function askHandoff(cardNote: Note, result: CheckResult) {
@@ -306,14 +439,20 @@ export function Chat({
   function restart() {
     setStock(null);
     setNote(null);
+    setPending(null);
+    setIdeaFrom(null);
+    setStage("holding");
     setPicked([]);
     setTyped("");
+    setSuggested([]);
+    setMatchOpen(false);
     setDropText("");
     setRiseText(String(DEFAULT_RISE_PCT));
     setMonthsText(String(DEFAULT_MONTHS));
     setExtras([]);
     setOwnSignal("");
-    push({ from: "tiny", kind: "text", text: "ซื้อหุ้นตัวไหนมาอีก" });
+    setOwnPlan("");
+    push({ from: "tiny", kind: "text", text: "ซื้อหรือกำลังดูหุ้นตัวไหนอีก" });
     setStep("stock");
   }
 
@@ -324,12 +463,14 @@ export function Chat({
     const beat = window.setTimeout(() => {
       if (step === "stock") chooseStock(demo.stocks[0]);
       else if (step === "bought") confirmBought();
+      else if (step === "idea") chooseIdea("self");
       else if (step === "reasons") {
         if (options === null) return;
         if (!options.length) onAutoDone();
         else if (!picked.length) setPicked(options.slice(0, 2).map((o) => ({ id: o.id, text: o.text, typed: false })));
         else confirmReasons();
-      } else if (step === "rule") saveRule(15, ["evidence", "news"], "");
+      } else if (step === "rule") confirmRule(15, extras, "");
+      else if (step === "plan") savePlan({ choice: "review" });
       else if (step === "saved") runCheck();
       else if (step === "checked") onAutoDone();
     }, AUTO_BEAT_MS);
@@ -352,18 +493,38 @@ export function Chat({
     );
   } else if (step === "bought" && stock) {
     controls = (
-      <div className="tn-row">
-        <label className="tn-field">
-          <span>วันที่ซื้อ</span>
-          <input type="date" value={bought} min={firstDay} max={lastDay} onChange={(e) => setBought(e.target.value)} />
-        </label>
-        <button type="button" className="tn-btn tn-btn-primary" disabled={!bought} onClick={confirmBought}>
-          ใช้วันนี้
-          <ArrowRight aria-hidden size={16} />
-        </button>
-        <p className="tn-hint">
-          ใส่ {thaiDate(stock.window.start)} ไว้ให้ก่อน เพราะเป็นจุดเริ่มของช่วงที่ {stock.ticker} ลงแรงที่สุดในข้อมูล จะเปลี่ยนเป็นวันอื่นก็ได้
-        </p>
+      <div className="tn-stack">
+        <div className="tn-chips" role="group" aria-label="ซื้อแล้วหรือยังดูอยู่">
+          <button type="button" className="tn-chip" aria-pressed={stage === "holding"} onClick={() => setStage("holding")}>
+            ซื้อแล้ว
+          </button>
+          <button type="button" className="tn-chip" aria-pressed={stage === "watching"} onClick={() => setStage("watching")}>
+            ยังไม่ซื้อ กำลังดูอยู่
+          </button>
+        </div>
+        <div className="tn-row">
+          <label className="tn-field">
+            <span>{words.day}</span>
+            <input type="date" value={bought} min={firstDay} max={lastDay} onChange={(e) => setBought(e.target.value)} />
+          </label>
+          <button type="button" className="tn-btn tn-btn-primary" disabled={!bought} onClick={confirmBought}>
+            ใช้วันนี้
+            <ArrowRight aria-hidden size={16} />
+          </button>
+          <p className="tn-hint">
+            ใส่ {thaiDate(stock.window.start)} ไว้ให้ก่อน เพราะเป็นจุดเริ่มของช่วงที่ {stock.ticker} ลงแรงที่สุดในข้อมูล จะเปลี่ยนเป็นวันอื่นก็ได้
+          </p>
+        </div>
+      </div>
+    );
+  } else if (step === "idea") {
+    controls = (
+      <div className="tn-chips" role="group" aria-label="ได้ไอเดียมาจากไหน">
+        {IDEA_SOURCES.map((item) => (
+          <button key={item.key} type="button" className="tn-chip" onClick={() => chooseIdea(item.key)}>
+            {item.label}
+          </button>
+        ))}
       </div>
     );
   } else if (step === "reasons") {
@@ -372,14 +533,15 @@ export function Chat({
         {options === null ? (
           <p className="tn-hint">กำลังหาเหตุผลที่เช็กได้ของหุ้นตัวนี้</p>
         ) : (
-          <div className="tn-chips" role="group" aria-label="เหตุผลที่ซื้อ">
+          <div className="tn-chips" role="group" aria-label={stage === "watching" ? "เหตุผลที่สนใจ" : "เหตุผลที่ซื้อ"}>
             {options.map((option) => (
               <button
                 key={option.id}
                 type="button"
                 className="tn-chip"
                 aria-pressed={picked.some((r) => r.id === option.id)}
-                title={option.how_checked}
+                data-suggested={suggested.includes(option.id) || undefined}
+                title={forStage(option.how_checked, stage)}
                 onClick={() => toggle(option)}
               >
                 {option.text}
@@ -396,7 +558,7 @@ export function Chat({
         )}
         <div className="tn-row">
           <label className="tn-field tn-field-grow">
-            <span>เหตุผลของคุณเอง</span>
+            <span>เหตุผลของคุณเอง พิมพ์หรือวางได้</span>
             <input
               type="text"
               value={typed}
@@ -412,12 +574,26 @@ export function Chat({
             <Plus aria-hidden size={16} />
             เพิ่ม
           </button>
+          <button type="button" className="tn-btn tn-btn-ghost" disabled={!typed.trim()} aria-expanded={matchOpen} onClick={() => setMatchOpen((open) => !open)}>
+            <Sparkles aria-hidden size={16} />
+            ให้ AI จับคู่
+          </button>
           <button type="button" className="tn-btn tn-btn-primary" disabled={!picked.length} onClick={confirmReasons}>
             จดเหตุผลนี้
             <ArrowRight aria-hidden size={16} />
           </button>
         </div>
-        <p className="tn-hint">เหตุผลที่พิมพ์เอง ไทนี่เก็บไว้ตามที่พิมพ์ แต่ยังเช็กให้ไม่ได้</p>
+        {matchOpen && typed.trim() ? (
+          <AiAccess
+            needsCode={session.code_required}
+            serverReady={session.ai_connected}
+            onAsk={askMatch}
+            label="ให้ AI หาข้อที่ตรวจได้ที่ใกล้กับที่พิมพ์"
+            busyLabel="AI กำลังจับคู่"
+          />
+        ) : (
+          <p className="tn-hint">เหตุผลที่พิมพ์เอง ไทนี่เก็บไว้ตามที่พิมพ์ แต่ยังเช็กให้ไม่ได้ ให้ AI จับคู่กับข้อที่เช็กได้ก็ได้ แล้วคุณเป็นคนเลือก</p>
+        )}
       </div>
     );
   } else if (step === "rule") {
@@ -426,34 +602,48 @@ export function Chat({
     const months = typedLevel(monthsText, LEVEL_LIMITS.months, true);
     const wantsRise = extras.includes("rise");
     const wantsTime = extras.includes("time");
+    const hasMetric = picked.some((reason) => kindOf(reason) === "metric");
+    const hasNews = picked.some((reason) => kindOf(reason) === "news");
     // Says which field stops the save, in the order the fields appear.
     const problem =
       drop === null
         ? dropText.trim()
           ? `ระดับราคาลงต้องเป็นตัวเลข ${LEVEL_LIMITS.drop.min} ถึง ${LEVEL_LIMITS.drop.max}`
-          : "พิมพ์ระดับราคาลง หรือกดเลือกจากปุ่มด้านบน"
+          : "พิมพ์ระดับราคาลง หรือกดเลือกจากปุ่มข้าง ๆ"
         : wantsRise && rise === null
           ? `ระดับราคาขึ้นต้องเป็นตัวเลข ${LEVEL_LIMITS.rise.min} ถึง ${LEVEL_LIMITS.rise.max}`
           : wantsTime && months === null
             ? `จำนวนเดือนต้องเป็นเลขเต็ม ${LEVEL_LIMITS.months.min} ถึง ${LEVEL_LIMITS.months.max}`
             : "";
-    const toggle = (key: ExtraSignal) => setExtras((now) => (now.includes(key) ? now.filter((k) => k !== key) : [...now, key]));
+    const flip = (key: ExtraSignal) => setExtras((now) => (now.includes(key) ? now.filter((k) => k !== key) : [...now, key]));
+    const plain = EXTRA_SIGNALS.filter((signal) => (signal.key === "evidence" && hasMetric) || (signal.key === "news" && hasNews));
+    const levelled = EXTRA_SIGNALS.filter((signal) => signal.key === "rise" || signal.key === "time");
     controls = (
       <div className="tn-stack">
+        {plain.length ? (
+          <div className="tn-chips tn-chips-mid" role="group" aria-label="สิ่งที่จะทำให้เหตุผลไม่จริง">
+            <span className="tn-ask">เหตุผลไม่จริงเมื่อ</span>
+            {plain.map((signal) => (
+              <button key={signal.key} type="button" className="tn-chip" aria-pressed={extras.includes(signal.key)} title={signal.hint} onClick={() => flip(signal.key)}>
+                {signal.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="tn-row tn-row-mid">
           <label className="tn-say">
-            ราคาลงเกิน
+            กลับมาเมื่อราคาลงเกิน
             <input
               type="text"
               inputMode="decimal"
               value={dropText}
               maxLength={5}
               placeholder="พิมพ์เอง"
-              aria-label="ราคาลงเกินกี่เปอร์เซ็นต์ นับจากวันที่ซื้อ"
+              aria-label={`ราคาลงเกินกี่เปอร์เซ็นต์ นับจาก${words.day}`}
               aria-invalid={dropText.trim() !== "" && drop === null}
               onChange={(e) => setDropText(e.target.value)}
             />
-            % นับจากวันที่ซื้อ
+            %
           </label>
           <div className="tn-chips" role="group" aria-label="ระดับที่ตั้งกันบ่อย กดแล้วใส่ตัวเลขให้">
             {THRESHOLDS.map((value) => (
@@ -470,25 +660,18 @@ export function Chat({
             ))}
           </div>
         </div>
-        <div className="tn-chips tn-chips-mid" role="group" aria-label="สัญญาณอื่นที่อยากให้ไทนี่กลับมา เลือกหรือไม่เลือกก็ได้">
-          {EXTRA_SIGNALS.map((signal) => {
+        <div className="tn-chips tn-chips-mid" role="group" aria-label="จังหวะอื่นที่อยากให้ไทนี่กลับมา เลือกหรือไม่เลือกก็ได้">
+          <span className="tn-ask">หรือเมื่อ</span>
+          {levelled.map((signal) => {
             const on = extras.includes(signal.key);
             // The two signals with a level show it as a field once chosen, so the number can be typed.
             const level =
               signal.key === "rise"
                 ? { text: riseText, set: setRiseText, bad: rise === null, before: "ราคาขึ้นเกิน", unit: "%", ask: "ราคาขึ้นเกินกี่เปอร์เซ็นต์", mode: "decimal" as const, max: 5 }
-                : signal.key === "time"
-                  ? { text: monthsText, set: setMonthsText, bad: months === null, before: "ครบทุก", unit: "เดือน", ask: "ให้กลับมาทุกกี่เดือน", mode: "numeric" as const, max: 2 }
-                  : null;
-            if (!level)
-              return (
-                <button key={signal.key} type="button" className="tn-chip" aria-pressed={on} title={signal.hint} onClick={() => toggle(signal.key)}>
-                  {signal.label}
-                </button>
-              );
+                : { text: monthsText, set: setMonthsText, bad: months === null, before: "ครบทุก", unit: "เดือน", ask: "ให้กลับมาทุกกี่เดือน", mode: "numeric" as const, max: 2 };
             return (
               <span key={signal.key} className="tn-chip-level" data-on={on || undefined}>
-                <button type="button" className="tn-chip" aria-pressed={on} title={signal.hint} onClick={() => toggle(signal.key)}>
+                <button type="button" className="tn-chip" aria-pressed={on} title={signal.hint} onClick={() => flip(signal.key)}>
                   {on ? level.before : `${level.before} ${level.text.trim() || "…"}${level.unit === "%" ? "%" : ` ${level.unit}`}`}
                 </button>
                 {on ? (
@@ -511,7 +694,7 @@ export function Chat({
         </div>
         <div className="tn-row">
           <label className="tn-field tn-field-grow">
-            <span>อย่างอื่นที่อยากให้เตือน (ไม่ใส่ก็ได้)</span>
+            <span>อย่างอื่นที่จะทำให้เหตุผลนี้ไม่จริง (ไม่ใส่ก็ได้)</span>
             <input
               type="text"
               value={ownSignal}
@@ -524,7 +707,7 @@ export function Chat({
             type="button"
             className="tn-btn tn-btn-primary"
             disabled={problem !== ""}
-            onClick={() => drop !== null && !problem && saveRule(drop, extras, ownSignal, rise ?? DEFAULT_RISE_PCT, months ?? DEFAULT_MONTHS)}
+            onClick={() => drop !== null && !problem && confirmRule(drop, extras, ownSignal, rise ?? DEFAULT_RISE_PCT, months ?? DEFAULT_MONTHS)}
           >
             ตั้งตามนี้
             <ArrowRight aria-hidden size={16} />
@@ -533,6 +716,33 @@ export function Chat({
         <p className="tn-hint" role={problem ? "status" : undefined}>
           {problem || "ตัวเลขทุกช่องพิมพ์เองได้ ข้อที่พิมพ์เป็นข้อความ ไทนี่เก็บไว้ให้เห็นทุกครั้งที่เช็ก แต่ยังเฝ้าดูให้ไม่ได้"}
         </p>
+      </div>
+    );
+  } else if (step === "plan") {
+    const typedPlan = ownPlan.trim().replace(/\s+/g, " ").slice(0, 200);
+    controls = (
+      <div className="tn-stack">
+        <div className="tn-chips" role="group" aria-label="แผนของคุณเอง">
+          {PLAN_CHOICES.map((item) => (
+            <button key={item.key} type="button" className="tn-chip" onClick={() => savePlan({ choice: item.key, text: typedPlan || null })}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="tn-row">
+          <label className="tn-field tn-field-grow">
+            <span>หรือพิมพ์แผนของคุณเอง</span>
+            <input type="text" value={ownPlan} maxLength={200} placeholder="เช่น อ่านงบไตรมาสล่าสุดก่อนตัดสินใจ" onChange={(e) => setOwnPlan(e.target.value)} />
+          </label>
+          <button type="button" className="tn-btn tn-btn-primary" disabled={!typedPlan} onClick={() => savePlan({ choice: null, text: typedPlan })}>
+            ใช้แผนที่พิมพ์
+            <ArrowRight aria-hidden size={16} />
+          </button>
+          <button type="button" className="tn-btn tn-btn-ghost" onClick={() => savePlan(null)}>
+            ยังไม่ตั้งแผน
+          </button>
+        </div>
+        <p className="tn-hint">ตั้งไว้ตอนใจยังนิ่ง วันที่เช็ก ไทนี่จะทวนคำของคุณให้ ไม่ได้บอกว่าควรทำอะไร</p>
       </div>
     );
   } else if ((step === "saved" || step === "checked" || step === "checking") && note && stock) {
@@ -555,7 +765,7 @@ export function Chat({
         <p className="tn-hint">
           {stock.window.end > note.bought_on
             ? `ใส่ ${thaiDate(stock.window.end)} ไว้ให้ก่อน เป็นวันที่ ${stock.ticker} ลงถึงจุดต่ำสุดของช่วงนั้น จะเลือกวันอื่นก็ได้ ระบบคิดใหม่ทุกครั้ง`
-            : "เลือกวันไหนก็ได้หลังวันที่ซื้อ ระบบคิดใหม่ทุกครั้ง"}
+            : `เลือกวันไหนก็ได้หลัง${stageWords(note.stage).day} ระบบคิดใหม่ทุกครั้ง`}
         </p>
       </div>
     );
@@ -588,6 +798,11 @@ export function Chat({
                 <div className="tn-bubble">
                   {msg.text}
                   {msg.sub ? <span className="tn-sub">{msg.sub}</span> : null}
+                  {msg.link ? (
+                    <a className="tn-bubble-link" href={msg.link.href}>
+                      {msg.link.label}
+                    </a>
+                  ) : null}
                 </div>
                 {msg.from === "tiny" ? time : null}
               </div>
@@ -600,7 +815,8 @@ export function Chat({
                   note={msg.note}
                   result={msg.result}
                   onHandoff={() => askHandoff(msg.note, msg.result)}
-                  onAskAi={(code) => runCheckFor(msg.note, msg.result.period.end, code)}
+                  onAskAi={(ask) => runCheckFor(msg.note, msg.result.period.end, ask)}
+                  onOpenFull={() => openFull(msg.note, msg.result)}
                   live={msg.id === lastCardId}
                 />
               </div>
@@ -611,7 +827,7 @@ export function Chat({
               <div key={msg.id} ref={ref} className="tn-msg tn-msg-tiny">
                 <TinyFace show={opensRun} />
                 <div className="tn-bubble">
-                  ไทนี่จะส่งสามอย่างให้ผู้แนะนำการลงทุนของ Trinity คือหุ้นที่คุณจด เหตุผลที่จด และผลเช็กครั้งนี้ ยอมให้ส่งไหม
+                  ไทนี่จะส่งสิ่งที่คุณจดไว้ (หุ้น เหตุผล ที่มาของไอเดีย และแผนของคุณ) กับผลเช็กครั้งนี้ ให้ผู้แนะนำการลงทุนของ Trinity ยอมให้ส่งไหม
                   <span className="tn-sub">ต้นแบบนี้ยังไม่ส่งจริง</span>
                   {msg.answered ? null : (
                     <span className="tn-consent">

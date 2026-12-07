@@ -1,10 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { safeUrl } from "../api";
-import { TinyNotesPage, TinyPage } from "../pages/Tiny";
-import { AiBrief, ReasonRow } from "./CheckCard";
-import { LEVEL_LIMITS, typedLevel } from "./model";
-import { ApiError, checkProblem, isNote, movedPct, signedPct, thaiDate, type CheckResult, type Demo, type Inventory } from "../tinyApi";
+import { SettingsPage } from "../pages/Settings";
+import { TinyCheckPage, TinyNotesPage, TinyPage } from "../pages/Tiny";
+import { AI_KEY_STORE } from "./aiKey";
+import { AiBrief, HandoffPreview, ReasonRow } from "./CheckCard";
+import { recordSummary, sharedReasons } from "./insight";
+import { FULL_CHECK_KEY, LEVEL_LIMITS, typedLevel } from "./model";
+import { ApiError, checkProblem, forStage, isNote, movedPct, signedPct, thaiDate, type CheckResult, type Demo, type Inventory, type Note } from "../tinyApi";
+
+/** A made-up value with the shape of a provider key. Used only inside these tests. */
+const OWN_KEY = "made-up-key-for-tests-only-0001";
+/** The body of every POST the page made, newest last. */
+let sent: { url: string; body: Record<string, unknown> }[] = [];
 
 const DEMO: Demo = {
   data_mode: "mock",
@@ -75,6 +83,7 @@ function fakeBackend() {
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (init?.body) sent.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
     if (url === "/api/tiny/demo") return reply(DEMO);
     if (url === "/api/tiny/pipeline") return reply(INVENTORY);
     if (url === "/api/tiny/overview") {
@@ -103,9 +112,14 @@ function fakeBackend() {
     }
     if (url.startsWith("/api/tiny/reasons/")) return reply({ ticker: "AOT", company: "Airports of Thailand", reasons: REASONS });
     if (url === "/api/tiny/check") {
-      const code = JSON.parse(String(init?.body)).ai_code as string | undefined;
-      if (code === undefined) return reply(result(true));
-      return code === "the-test-code" ? reply(result(false)) : reply({ detail: "รหัสไม่ถูกต้อง" }, 401);
+      const asked = JSON.parse(String(init?.body)) as { ai_code?: string; ai_key?: string };
+      if (asked.ai_key) return reply(result(false));          // a visitor's own key needs no code
+      if (asked.ai_code === undefined) return reply(result(true));
+      return asked.ai_code === "the-test-code" ? reply(result(false)) : reply({ detail: "รหัสไม่ถูกต้อง" }, 401);
+    }
+    if (url === "/api/tiny/match") return reply({ connected: true, options: [REASONS[1]] });
+    if (url === "/api/tiny/session") {
+      return reply({ ai_connected: true, code_required: true, can_ask: true, own_key: { allowed: true, provider: "Google Gemini", model: "stand-in" } });
     }
     return reply({ detail: "not found" }, 404);
   });
@@ -114,6 +128,8 @@ function fakeBackend() {
 
 beforeEach(() => {
   localStorage.clear();
+  sent = [];
+  window.location.hash = "";
   Element.prototype.scrollTo = () => {};
 });
 afterEach(() => {
@@ -194,7 +210,7 @@ describe("what the AI read, shown on the card", () => {
     // Before the AI has read anything, the row keeps the status the code gave it.
     const plain = render(<ul><ReasonRow reason={reason} read={[]} full={false} /></ul>);
     expect(plain.container.textContent).toContain("มีข่าวที่เกี่ยวข้องให้อ่าน ไทนี่ยังไม่ได้ตัดสิน");
-    expect(plain.container.textContent).toContain("ข่าวเรื่องนี้ในช่วงที่ถือ 4 ข่าว");
+    expect(plain.container.textContent).toContain("ข่าวเรื่องนี้ในช่วงนี้ 4 ข่าว");
   });
 
   it("never leaves the card silent after the AI was used, and shows nothing when it was not", () => {
@@ -207,27 +223,36 @@ describe("what the AI read, shown on the card", () => {
 });
 
 describe("the chat, from picking a stock to the result card", () => {
-  async function recordAndCheck() {
+  /** The whole recording, one tap per question the way a LINE chat would ask it, then the check. */
+  async function record(options: { stage?: "watching"; plan?: RegExp } = {}) {
     render(<TinyPage />);
     fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    if (options.stage) fireEvent.click(await screen.findByRole("button", { name: "ยังไม่ซื้อ กำลังดูอยู่" }));
     fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "คลิปหรือโพสต์ในโซเชียล" }));
     fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
     fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+  }
+  async function recordAndCheck(options: { stage?: "watching" } = {}) {
+    await record(options);
     fireEvent.click(await screen.findByRole("button", { name: "ราคาลงเกิน 15%" }));
-    fireEvent.click(screen.getByRole("button", { name: "มีข่าวที่เกี่ยวกับเหตุผล" }));
-    fireEvent.change(screen.getByLabelText(/อย่างอื่นที่อยากให้เตือน/), { target: { value: "ผู้บริหารเปลี่ยน" } });
+    fireEvent.change(screen.getByLabelText(/อย่างอื่นที่จะทำให้เหตุผลนี้ไม่จริง/), { target: { value: "ผู้บริหารเปลี่ยน" } });
     fireEvent.click(screen.getByRole("button", { name: /ตั้งตามนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "กลับมาทบทวนเองก่อน" }));
     fireEvent.click(await screen.findByRole("button", { name: /ข้ามไปวันนี้/ }));
     return screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
+  }
+  /** Press the card's button that opens the web page, then show that page as the app would. */
+  function openFull(card: HTMLElement) {
+    fireEvent.click([...card.querySelectorAll("button")].find((button) => /เปิดดูเต็มในเว็บ/.test(button.textContent ?? ""))!);
+    expect(window.location.hash).toBe("#/check");
+    render(<TinyCheckPage />);
+    return document.querySelector<HTMLElement>(".tn-card-full")!;
   }
 
   it("saves the typed fall, rise and months instead of fixed ones", async () => {
     fakeBackend();
-    render(<TinyPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
-    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
-    fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    await record();
     const save = await screen.findByRole("button", { name: /ตั้งตามนี้/ });
     expect((save as HTMLButtonElement).disabled).toBe(true);
     const fall = screen.getByLabelText(/ราคาลงเกินกี่เปอร์เซ็นต์/);
@@ -239,32 +264,43 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(screen.getByRole("button", { name: /ครบทุก/ }));
     fireEvent.change(screen.getByLabelText(/ให้กลับมาทุกกี่เดือน/), { target: { value: "6" } });
     fireEvent.click(save);
+    fireEvent.click(await screen.findByRole("button", { name: "ยังไม่ตั้งแผน" }));
     await screen.findByRole("button", { name: /ข้ามไปวันนี้/ });
     const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
     expect(saved[0]).toMatchObject({ threshold: 12, alerts: { rise_pct: 35, every_months: 6 } });
+    expect(saved[0].plan).toBeUndefined();
   });
 
-  it("records the purchase in this browser and shows the card", async () => {
+  it("records the purchase with the user's own answers and shows a card that leads with the reasons", async () => {
     const calls = fakeBackend();
     const card = await recordAndCheck();
-    expect(card.textContent).toContain("AOT ราคาลง 30.0%");
-    // The move is shown as a comparison with the gap in points, never as a cause.
-    expect(card.querySelectorAll(".tn-compare-bar")).toHaveLength(2);
-    expect(card.textContent).toContain("AOT ลงมากกว่า 21.5 จุด");
+    // The card leads with the recorded reasons, not with the loss since the purchase.
+    expect(card.querySelector("h3")?.textContent).toBe("AOT เช็กเหตุผลที่คุณจดไว้ 1 ข้อ");
+    expect(card.querySelector("h3")?.textContent).not.toContain("30.0%");
+    const order = [...card.querySelectorAll("[data-part]")].map((part) => part.getAttribute("data-part"));
+    expect(order.indexOf("reasons")).toBeLessThan(order.indexOf("parts"));
+    // The move is shown as a comparison, never as a cause. In the chat it is three figures; the bars are on the full page.
+    expect(card.querySelectorAll(".tn-compare-num")).toHaveLength(2);
+    expect(card.querySelectorAll(".tn-compare-bar")).toHaveLength(0);
     expect(card.textContent).toContain("ไม่ได้บอกว่าราคาขยับเพราะอะไร");
     expect(card.textContent).not.toContain("ตัวบริษัทเอง");
     const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
     expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatchObject({ ticker: "AOT", bought_on: "2026-01-05", threshold: 15 });
-    // More than a fall in price can call Tiny back: what was chosen is saved with the purchase and shown on the card.
+    expect(saved[0]).toMatchObject({ ticker: "AOT", bought_on: "2026-01-05", threshold: 15, stage: "holding", idea_from: "social", plan: { choice: "review" } });
+    // What can prove a business reason wrong is news about it, so that signal is on without being asked for.
     expect(saved[0].alerts).toMatchObject({ news: true, evidence: false, typed: "ผู้บริหารเปลี่ยน" });
+    // What the user said themselves is repeated back, in their words.
+    const own = card.querySelector('[data-part="own"]')?.textContent ?? "";
+    expect(own).toContain("คลิปหรือโพสต์ในโซเชียล");
+    expect(own).toContain("ผู้บริหารเปลี่ยน");
+    expect(own).toContain("กลับมาทบทวนเองก่อน");
+    expect(own).toContain("ไม่ได้แนะนำว่าควรทำอะไร");
     expect(card.textContent).toContain("สัญญาณที่คุณตั้งไว้ เกิดขึ้นแล้ว 1 จาก 3 ข้อ");
     expect(card.textContent).toContain("เกิดขึ้นแล้ว 13 ก.พ. 69");
-    expect(card.textContent).toContain("ไทนี่เฝ้าดูให้ไม่ได้");
     expect(calls).toContain("POST /api/tiny/check");
   });
 
-  it("draws where the data comes from, and says so on the card", async () => {
+  it("keeps the chat card small and opens everything else as a web page", async () => {
     fakeBackend();
     const card = await recordAndCheck();
     // The map: four sources, seven steps, and one line for every source a step reads.
@@ -272,14 +308,24 @@ describe("the chat, from picking a stock to the result card", () => {
     expect(document.querySelectorAll(".tn-fm-steps li")).toHaveLength(7);
     expect(document.querySelectorAll(".tn-fm-lines path").length).toBeGreaterThanOrEqual(10);
     expect(document.querySelector('.tn-fm-sources li[data-source="note"]')?.textContent).toContain("AOT");
-    // The card is short until asked; opened, each part names its sources.
+    // In the chat: no sources, no news list, no step log, and only the signals that happened.
     expect(card.querySelectorAll(".tn-from")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: /ดูรายละเอียดและที่มา/ }));
-    const from = [...card.querySelectorAll(".tn-from")].map((el) => el.textContent ?? "");
+    expect(card.querySelector('[data-part="news"]')).toBeNull();
+    expect(card.querySelector(".tn-trace")).toBeNull();
+    expect(card.textContent).not.toContain("ไทนี่เฝ้าดูให้ไม่ได้");
+    expect(card.textContent).not.toContain("AOT ลงมากกว่า 21.5 จุด");
+    // The full page has all of it, and each part names its sources.
+    const full = openFull(card);
+    const from = [...full.querySelectorAll(".tn-from")].map((el) => el.textContent ?? "");
     expect(from.length).toBeGreaterThanOrEqual(3);
-    expect(from[0]).toContain("ไฟล์ราคาหุ้น");
-    expect(card.querySelector('[data-part="parts"] .tn-from')?.textContent).not.toContain("รายชื่อหุ้นในหมวด"); // this stock has no sector list
-    expect(card.textContent).toContain("นี่คือการเทียบ ไม่ใช่คำอธิบายสาเหตุ");
+    expect(from.some((text) => text.includes("ไฟล์ราคาหุ้น"))).toBe(true);
+    expect(full.querySelector('[data-part="parts"] .tn-from')?.textContent).not.toContain("รายชื่อหุ้นในหมวด"); // this stock has no sector list
+    expect(full.textContent).toContain("นี่คือการเทียบ ไม่ใช่คำอธิบายสาเหตุ");
+    expect(full.textContent).toContain("AOT ลงมากกว่า 21.5 จุด");
+    expect(full.textContent).toContain("ไทนี่เฝ้าดูให้ไม่ได้");
+    expect(full.querySelector(".tn-trace")).not.toBeNull();
+    expect(full.querySelectorAll(".tn-compare-bar")).toHaveLength(2);
+    expect(full.textContent).not.toContain("เปิดดูเต็มในเว็บ");
     // Pointing at a source dims the steps that do not read it.
     fireEvent.mouseEnter(document.querySelector('.tn-fm-sources li[data-source="news"]')!);
     const dimmed = [...document.querySelectorAll(".tn-fm-steps li")].map((li) => li.className.includes("is-dim"));
@@ -288,10 +334,9 @@ describe("the chat, from picking a stock to the result card", () => {
 
   it("shows a link that is not a web address as plain text", async () => {
     fakeBackend();
-    const card = await recordAndCheck();
-    fireEvent.click(screen.getByRole("button", { name: /ดูรายละเอียดและที่มา/ }));
-    expect(card.textContent).toContain("ข่าวจากลิงก์ที่ไม่ใช่เว็บ");
-    expect([...card.querySelectorAll("a")].some((a) => (a.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
+    const full = openFull(await recordAndCheck());
+    expect(full.textContent).toContain("ข่าวจากลิงก์ที่ไม่ใช่เว็บ");
+    expect([...full.querySelectorAll("a")].some((a) => (a.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
   });
 
   it("never uses the AI by itself: the person asks on the card and types the code each time", async () => {
@@ -309,19 +354,121 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(screen.getByRole("button", { name: "ให้ AI อ่านข่าว" }));
     await waitFor(() => expect(screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })).toHaveLength(2));
     const second = screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })[1];
-    // The message leads with the model's view of the reason; the article-by-article readings wait in the details.
+    // The message leads with the model's view of the reason; the article-by-article readings are on the full page.
     expect(second.textContent).toContain("ความเห็นของ AI");
     expect(second.textContent).toContain("ข่าวโดยรวมขัดกับเหตุผล");
     expect(second.textContent).toContain("การเดินทางยังไม่ฟื้นตามที่จดไว้");
     expect(second.textContent).not.toContain("AI อ่านแล้ว: ข่าวนี้ขัดกับเหตุผล");
-    fireEvent.click(screen.getAllByRole("button", { name: /ดูรายละเอียดและที่มา/ })[1]);
-    expect(second.textContent).toContain("AI อ่านแล้ว: ข่าวนี้ขัดกับเหตุผล");
-    expect(second.textContent).toContain("การเช็กครั้งนี้ใช้ AI อ่านข่าว 1 ชิ้น");
+    const full = openFull(second);
+    expect(full.textContent).toContain("AI อ่านแล้ว: ข่าวนี้ขัดกับเหตุผล");
+    expect(full.textContent).toContain("การเช็กครั้งนี้ใช้ AI อ่านข่าว 1 ชิ้น");
     expect(calls.filter((call) => call === "POST /api/tiny/check")).toHaveLength(3); // plain, wrong code, right code
-    expect(localStorage.getItem("tiny.notes")).not.toContain("the-test-code");
     expect(JSON.stringify(localStorage)).not.toContain("the-test-code");
+    for (const key of Object.keys(localStorage)) expect(localStorage.getItem(key)).not.toContain("the-test-code");
     // The code is not remembered: the field on the new card is empty again.
     expect(document.cookie).toBe("");
+  });
+
+  it("lets a visitor use a key of their own instead of the team's code, and keeps the key out of everything it saves", async () => {
+    localStorage.setItem(AI_KEY_STORE, OWN_KEY);
+    fakeBackend();
+    const card = await recordAndCheck();
+    expect(card.querySelector('input[type="password"]')).toBeNull();           // no code is asked for
+    expect(card.textContent).toContain("ใช้คีย์ AI ของคุณเองที่เก็บในเบราว์เซอร์นี้");
+    expect(sent.filter((call) => call.url === "/api/tiny/check").every((call) => !("ai_key" in call.body))).toBe(true); // not sent until asked
+    fireEvent.click(screen.getByRole("button", { name: "ให้ AI อ่านข่าว" }));
+    await waitFor(() => expect(screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })).toHaveLength(2));
+    const asked = sent.filter((call) => call.url === "/api/tiny/check").pop()!.body;
+    expect(asked.ai_key).toBe(OWN_KEY);
+    expect("ai_code" in asked).toBe(false);
+    openFull(screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })[1]);
+    for (const key of Object.keys(localStorage)) {
+      if (key !== AI_KEY_STORE) expect(localStorage.getItem(key)).not.toContain(OWN_KEY);
+    }
+    expect(window.location.href).not.toContain(OWN_KEY);
+  });
+
+  it("records a stock that is only being watched, and words everything from the day watching started", async () => {
+    fakeBackend();
+    const card = await recordAndCheck({ stage: "watching" });
+    const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
+    expect(saved[0]).toMatchObject({ stage: "watching", bought_on: "2026-01-05" });
+    expect(sent.filter((call) => call.url === "/api/tiny/check").pop()!.body.stage).toBe("watching");
+    expect(card.textContent).toContain("นับจากวันที่คุณเริ่มดู ยังไม่ได้ซื้อ");
+    expect(forStage("ราคาลงเกิน 15% นับจากวันที่ซื้อ", "watching")).toBe("ราคาลงเกิน 15% นับจากวันที่เริ่มดู");
+    expect(forStage("ราคาลงเกิน 15% นับจากวันที่ซื้อ", "holding")).toBe("ราคาลงเกิน 15% นับจากวันที่ซื้อ");
+  });
+
+  it("offers the checkable reasons close to what the user typed, and leaves the choice to the user", async () => {
+    localStorage.setItem(AI_KEY_STORE, OWN_KEY);
+    fakeBackend();
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ถาม AI" }));
+    fireEvent.change(await screen.findByLabelText(/เหตุผลของคุณเอง/), { target: { value: "บริษัทนี้จ่ายเงินให้ผู้ถือหุ้นสม่ำเสมอ" } });
+    fireEvent.click(screen.getByRole("button", { name: /ให้ AI จับคู่/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ให้ AI หาข้อที่ตรวจได้ที่ใกล้กับที่พิมพ์" }));
+    expect(await screen.findByText(/ที่คุณพิมพ์ใกล้กับข้อ "ปันผลน่าสนใจ"/)).toBeTruthy();
+    const match = sent.find((call) => call.url === "/api/tiny/match")!.body;
+    expect(match).toMatchObject({ ticker: "AOT", text: "บริษัทนี้จ่ายเงินให้ผู้ถือหุ้นสม่ำเสมอ", ai_key: OWN_KEY });
+    // The suggestion is marked, not selected: the typed words are kept, and the user decides about the option.
+    const suggestion = screen.getByRole("button", { name: "ปันผลน่าสนใจ" });
+    expect(suggestion.getAttribute("data-suggested")).toBe("true");
+    expect(suggestion.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "บริษัทนี้จ่ายเงินให้ผู้ถือหุ้นสม่ำเสมอ" }).getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("the visitor's own AI key, in settings", () => {
+  it("refuses a key of the wrong shape, keeps a good one in this browser only, and removes it on request", async () => {
+    fakeBackend();
+    render(<SettingsPage level="medium" onLevel={() => {}} />);
+    const field = screen.getByLabelText("คีย์ AI") as HTMLInputElement;
+    expect(field.type).toBe("password");
+    fireEvent.change(field, { target: { value: "too short" } });
+    fireEvent.click(screen.getByRole("button", { name: "เก็บคีย์ในเบราว์เซอร์นี้" }));
+    expect(screen.getByRole("status").textContent).toContain("รูปแบบไม่ถูก");
+    expect(localStorage.getItem(AI_KEY_STORE)).toBeNull();
+    fireEvent.change(field, { target: { value: OWN_KEY } });
+    fireEvent.click(screen.getByRole("button", { name: "เก็บคีย์ในเบราว์เซอร์นี้" }));
+    expect(localStorage.getItem(AI_KEY_STORE)).toBe(OWN_KEY);
+    // Only the last four characters are ever shown.
+    expect(document.body.textContent).toContain(`ลงท้ายด้วย ${OWN_KEY.slice(-4)}`);
+    expect(document.body.textContent).not.toContain(OWN_KEY);
+    fireEvent.click(await screen.findByRole("button", { name: "ลบคีย์" }));
+    expect(localStorage.getItem(AI_KEY_STORE)).toBeNull();
+  });
+});
+
+describe("what the broker would see", () => {
+  const note = (over: Partial<Note>): Note => ({ id: "x", ticker: "AOT", name: "", bought_on: "2026-01-05", threshold: 15, created_at: "", seconds: 20,
+    reasons: [{ id: "dividend", text: "ปันผลน่าสนใจ", typed: false }], ...over });
+
+  it("shows the consultant what the customer said and which of their signals happened, and says it offers no product", () => {
+    localStorage.setItem(FULL_CHECK_KEY, "");
+    const held = note({ idea_from: "social", plan: { choice: "talk", text: null }, alerts: { typed: "ผู้บริหารเปลี่ยน" } });
+    render(<HandoffPreview note={held} result={result(false)} />);
+    const screenText = document.querySelector(".tn-handoff")?.textContent ?? "";
+    expect(screenText).toContain("ลูกค้าได้ไอเดียมาจาก");
+    expect(screenText).toContain("คลิปหรือโพสต์ในโซเชียล");
+    expect(screenText).toContain("ราคาลงเกิน 15% นับจากวันที่ซื้อ (13 ก.พ. 69)");
+    expect(screenText).toContain("ขอคุยกับผู้แนะนำ");
+    expect(screenText).toContain("ไม่เสนอสินค้าใด");
+    expect(screenText).toContain("ยังไม่ได้ส่งจริง");
+  });
+
+  it("counts which reasons several stocks rest on, and how the records were completed", () => {
+    const notes = [
+      note({ id: "a", ticker: "AOT", idea_from: "social", plan: { choice: "review" }, alerts: { news: true } }),
+      note({ id: "b", ticker: "PTTEP", stage: "watching", reasons: [{ id: "dividend", text: "ปันผลน่าสนใจ", typed: false }, { id: "typed:x", text: "x", typed: true }] }),
+      note({ id: "c", ticker: "IVL", seconds: 0 }),                       // a sample record, not made by a person
+    ];
+    expect(sharedReasons(notes)).toEqual([{ label: "ปันผลน่าสนใจ", count: 3, tickers: ["AOT", "IVL", "PTTEP"] }]);
+    const summary = recordSummary(notes);
+    expect(summary.made).toBe(2);
+    expect(summary.average).toBe(20);
+    expect(summary.rows.map((row) => row.count)).toEqual([1, 1, 1, 1, 0]);
   });
 });
 

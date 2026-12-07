@@ -2216,3 +2216,176 @@
 .tn-triggers li[data-state="uncheckable"] > span:first-child {
   color: var(--color-neutral);
 }
+
+/* ---------- What the user said themselves, repeated back on the card ---------- */
+.tn-own {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-sm);
+  border-radius: var(--radius-tile);
+  background: var(--color-hover);
+  font-size: var(--text-sm);
+}
+.tn-own h4 {
+  margin: 0;
+}
+.tn-own dl {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: var(--space-3xs) var(--space-sm);
+  margin: 0;
+}
+.tn-own dt {
+  color: var(--color-muted);
+}
+.tn-own dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tn-own p {
+  margin: 0;
+}
+.tn-card-states {
+  font-weight: 500;
+  color: var(--color-ink);
+  text-wrap: pretty;
+}
+/* The full page gives the same card room to breathe. */
+.tn-card-full {
+  max-width: 52rem;
+}
+
+/* ---------- Small pieces of the chat ---------- */
+/* A short lead-in before a row of quick replies, such as "หรือเมื่อ". */
+.tn-ask {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+/* A link inside a bubble that opens a page of the web app, the way a LINE message opens a site. */
+.tn-bubble-link {
+  display: block;
+  margin-top: var(--space-2xs);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+/* An option the model said is close to what the user typed. The user still decides. */
+.tn-chip[data-suggested] {
+  border-style: dashed;
+  border-color: var(--color-accent);
+}
+.tn-access-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---------- Counts: a label, a number and a thin bar ---------- */
+.tn-tally {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.tn-tally li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3xs) var(--space-sm);
+  align-items: baseline;
+}
+.tn-tally-label {
+  overflow-wrap: anywhere;
+}
+.tn-tally-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.tn-tally-track {
+  grid-column: 1 / -1;
+  height: 0.375rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-track);
+  overflow: hidden;
+}
+.tn-tally-track i {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--color-ink);
+  transform-origin: left center;
+}
+.tn-count {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-sm);
+  margin: 0;
+}
+.tn-count > div {
+  display: grid;
+  gap: var(--space-3xs);
+}
+.tn-count dt {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+.tn-count dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.tn-copy {
+  width: 100%;
+  min-width: 0;
+  margin-top: var(--space-xs);
+  padding: var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre;
+  resize: vertical;
+}
+.tn-ov-shared ul {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.tn-ov-shared b {
+  font-weight: 600;
+}
+
+/* Tables whose cells are sentences: let them wrap and line up at the top. */
+.tn-table-text th,
+.tn-table-text td {
+  white-space: normal;
+  vertical-align: top;
+  text-wrap: pretty;
+}
+.tn-table-text th[scope="row"] {
+  font-weight: 500;
+  min-width: 11rem;
+}
+
+/* The comparison inside a chat message: three figures, no bars. */
+.tn-compare.is-compact ul {
+  gap: var(--space-3xs);
+}
+
+/* Headings of the secondary blocks inside panels and cards stay smaller than the panel's own heading. */
+.tn-panel h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.tn-table-text td.tn-nowrap {
+  white-space: nowrap;
+}

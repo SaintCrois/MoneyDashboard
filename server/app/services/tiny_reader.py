@@ -19,7 +19,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models.tiny_ai_record import TinyAiReading, TinyAiUsage
-from app.services.tiny_ai import MAX_ARTICLES, Model, match_reason, read_news
+from app.services.tiny_ai import FAILED_NOTES, MAX_ARTICLES, Model, match_reason, read_news
 from app.team_mode import BANGKOK, thai_today
 
 DAILY_ENV = "GEMINI_MAX_CALLS_PER_DAY"
@@ -82,8 +82,12 @@ def _key(model_name: str, reasons: list, news: list) -> str:
 
 
 def read_for_check(db: Session, model: Optional[Model], reasons: list, news: list, may_call: bool,
-                   needs_code: bool = True) -> dict:
-    """What the model step returns for one check. Never raises: the check must still come back."""
+                   needs_code: bool = True, own_key: bool = False) -> dict:
+    """What the model step returns for one check. Never raises: the check must still come back.
+
+    ``own_key`` is True when the call spends the visitor's own provider key: the server's
+    daily allowance and token count are then left alone, because none of it is the team's.
+    """
     if model is None:
         return {"connected": False, "state": "off"}
     news = news[:MAX_ARTICLES]
@@ -99,27 +103,48 @@ def read_for_check(db: Session, model: Optional[Model], reasons: list, news: lis
     if stored is not None:
         when = stored.created_at.astimezone(BANGKOK).date().isoformat() if stored.created_at else None
         return {**json.loads(stored.payload), "state": "stored", "stored": True, "read_on": when, "usage": {}}
-    if not take_daily_slot(db):
+    if not own_key and not take_daily_slot(db):
         return {**waiting, "state": "limit", "error": USED_UP_NOTE}
     reading = read_news(reasons, news, model)
-    add_tokens(db, reading.get("usage"))
+    if not own_key:
+        add_tokens(db, reading.get("usage"))
     if not reading.get("error"):
         db.merge(TinyAiReading(key=key, model=name, payload=json.dumps(reading, ensure_ascii=False)))
         db.commit()
     return reading
 
 
-def match_for_user(db: Session, model: Optional[Model], text: str, options: list, may_call: bool) -> dict:
-    """Which offered options a typed reason corresponds to, under the same session and allowance rules."""
+def match_for_user(db: Session, model: Optional[Model], text: str, options: list, may_call: bool,
+                   own_key: bool = False) -> dict:
+    """Which offered options a typed reason corresponds to, under the same access and allowance rules."""
     if model is None:
         return {"connected": False, "options": []}
     if not may_call:
         return {"connected": True, "locked": True, "options": []}
-    if not take_daily_slot(db):
+    if not own_key and not take_daily_slot(db):
         return {"connected": True, "used_up": True, "options": []}
-    picked = match_reason(text, options, model)
-    return {"connected": True, "options": [o for o in options if o["id"] in picked]}
+    problems: list = []
+    picked = match_reason(text, options, model, problems)
+    answer = {"connected": True, "options": [o for o in options if o["id"] in picked]}
+    if problems:
+        answer["error"] = FAILED_NOTES.get(problems[0], FAILED_NOTES["other"])
+    return answer
 
 
-__all__ = ["DAILY_ENV", "LOCKED_NOTE", "add_tokens", "daily_limit", "match_for_user", "read_for_check",
+def stored_totals(db: Session) -> dict:
+    """What can be counted again from the stored readings: how many there are and what the checks cut."""
+    readings, kept, cut = 0, 0, {}
+    for (payload,) in db.query(TinyAiReading.payload):
+        try:
+            reading = json.loads(payload)
+        except ValueError:
+            continue
+        readings += 1
+        kept += len(reading.get("items", [])) + len(reading.get("overview", [])) + len(reading.get("brief", {}))
+        for why, count in (reading.get("dropped") or {}).items():
+            cut[why] = cut.get(why, 0) + int(count)
+    return {"readings": readings, "sentences_kept": kept, "sentences_cut": sum(cut.values()), "cut_by_reason": cut}
+
+
+__all__ = ["DAILY_ENV", "LOCKED_NOTE", "add_tokens", "daily_limit", "match_for_user", "read_for_check", "stored_totals",
            "take_daily_slot", "usage_today"]

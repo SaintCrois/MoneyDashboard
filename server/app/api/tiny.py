@@ -5,9 +5,10 @@ in their own browser and sends them here only to be checked.
 """
 
 import logging
+import os
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import urlparse
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, StringConstraints
@@ -24,9 +25,9 @@ from app.services.news_import import RowProblem, import_rows, parse_csv
 from app.services.news_service import ingest_articles
 from app.services.news_sources import get_configured_sources
 from app.services import tiny_access
-from app.services.tiny_ai import MAX_ARTICLES, gemini_from_env
-from app.services.tiny_reader import match_for_user, read_for_check, usage_today
-from app.services.tiny_service import PriceDataUnavailable, apply_ai, check_thesis, reason_options
+from app.services.tiny_ai import MAX_ARTICLES, OWN_KEY_MODEL, gemini_from_env, gemini_with_key
+from app.services.tiny_reader import match_for_user, read_for_check, stored_totals, usage_today
+from app.services.tiny_service import PriceDataUnavailable, apply_ai, check_thesis, reason_options, reword_for_watching
 from app.services.tiny_sources import (FeedProblem, add_custom, check_address, custom_sources, editable, preview,
                                        remove_custom, site_of)
 from app.team_mode import BANGKOK, require_team_mode, thai_today
@@ -48,6 +49,13 @@ class Alerts(BaseModel):
     typed: Optional[str] = Field(default=None, max_length=200)   # the user's own words; kept, not watched
 
 
+# A provider key the visitor brings for their own AI readings. Only the shape is checked
+# here; the key is used for the one request it arrives with and is never stored or logged.
+OwnKey = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9_\-]{20,200}$")]
+# "holding" is a stock the user bought; "watching" is one they are looking at and have not bought.
+Stage = Literal["holding", "watching"]
+
+
 class ThesisCheckRequest(BaseModel):
     ticker: str = Field(..., min_length=1, max_length=20)
     bought_on: date
@@ -60,7 +68,11 @@ class ThesisCheckRequest(BaseModel):
     # Present only when the person asks for the AI reading of this check: the team's access
     # code, typed for this one request. Absent means the check runs on code alone.
     ai_code: Optional[str] = Field(default=None, max_length=200)
+    # Or the visitor's own provider key, so the reading spends their allowance and not the team's.
+    ai_key: Optional[OwnKey] = None
     alerts: Optional[Alerts] = None
+    # For "watching", bought_on is the day the user started watching.
+    stage: Stage = "holding"
 
 
 class FeedAddress(BaseModel):
@@ -341,13 +353,34 @@ def _may_use_model(code: Optional[str], request: Request) -> bool:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="รหัสไม่ถูกต้อง") from exc
 
 
+def _model_for(ai_key: Optional[str], ai_code: Optional[str], request: Request) -> tuple:
+    """The model this request may use, whether it may call it, and whether the key is the visitor's own.
+
+    A visitor's own key needs no team code: nothing of the team's is spent. Without one the
+    server's key is used, and only for a request that asked with the right code.
+    """
+    own = gemini_with_key(ai_key) if ai_key else None
+    if own is not None:
+        return own, True, True
+    return gemini_from_env(), _may_use_model(ai_code, request), False
+
+
 @router.get("/tiny/session")
 def session():
     """Whether the model is set up, and what asking for an AI reading takes on this server."""
     return {"ai_connected": gemini_from_env() is not None,
             "code_required": tiny_access.code_required(),
             # False when a code is required but none is set: nobody can ask for AI here.
-            "can_ask": tiny_access.code_is_usable() or not tiny_access.code_required()}
+            "can_ask": tiny_access.code_is_usable() or not tiny_access.code_required(),
+            # A visitor may always bring their own key, whatever the server has.
+            "own_key": {"allowed": True, "provider": "Google Gemini", "model": os.getenv("GEMINI_MODEL", "").strip() or OWN_KEY_MODEL}}
+
+
+@router.get("/tiny/stats")
+def stats(db: Session = Depends(get_db)):
+    """Figures anyone can count again: model calls today and what the checks cut from stored readings."""
+    return {"today": usage_today(db), "stored": stored_totals(db),
+            "note": "นับจากตารางในฐานข้อมูลของเครื่องนี้ การอ่านด้วยคีย์ของผู้ใช้เองไม่นับรวมในจำนวนครั้งของวันนี้"}
 
 
 @router.get("/tiny/reasons/{ticker}")
@@ -360,8 +393,10 @@ def list_reasons(ticker: str, db: Session = Depends(get_db)):
 @router.post("/tiny/check")
 def check(body: ThesisCheckRequest, request: Request, db: Session = Depends(get_db)):
     """Check recorded reasons against price and news since the purchase date."""
-    may_call = _may_use_model(body.ai_code, request)
+    model, may_call, own_key = _model_for(body.ai_key, body.ai_code, request)
     company = _company(db, body.ticker)
+    watching = body.stage == "watching"
+    done = (lambda result: reword_for_watching(result)) if watching else (lambda result: result)
     as_of = body.as_of or thai_today()
     if as_of <= body.bought_on:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -379,9 +414,8 @@ def check(body: ThesisCheckRequest, request: Request, db: Session = Depends(get_
     # The model reads only the news that the keyword matcher tied to this company, and only
     # their text. Prices and every computed figure stay with the code above. Whether a call
     # is made at all (stored reading, session, daily allowance) is decided in tiny_reader.
-    model = gemini_from_env()
     if model is None:
-        return apply_ai(result, {"connected": False, "state": "off"})
+        return done(apply_ai(result, {"connected": False, "state": "off"}))
     matched = [item["article"] for item in rank_news(company, articles, limit=MAX_ARTICLES, level="medium")]
     news = [{"id": a["id"], "title": a["title"], "summary": a.get("summary"), "source": a["source"], "url": a["url"],
              "published": a.get("published_at")} for a in matched]
@@ -389,7 +423,12 @@ def check(body: ThesisCheckRequest, request: Request, db: Session = Depends(get_
     # A reason the user typed is kept and shown as typed, without a verdict (organiser advice,
     # 3 Dec 2026), so it is not sent to the model either.
     reasons = [{"id": r["id"], "text": r["text"]} for r in result["reasons"] if r["kind"] not in ("unknown", "typed")]
-    return apply_ai(result, read_for_check(db, model, reasons, news, may_call, needs_code=tiny_access.code_required()))
+    reading = read_for_check(db, model, reasons, news, may_call, needs_code=tiny_access.code_required(), own_key=own_key)
+    if reading.get("state") in ("called", "stored"):
+        # So every sentence can be traced: the news items that were given to the model for this reading.
+        reading = {**reading, "sources": [{"id": a["id"], "title": a["title"], "source": a["source"], "url": a["url"],
+                                           "published": (a.get("published") or "")[:10]} for a in news[:MAX_ARTICLES]]}
+    return done(apply_ai(result, reading))
 
 
 class Holding(BaseModel):
@@ -400,6 +439,7 @@ class Holding(BaseModel):
     threshold: float = Field(15, gt=0, le=90)
     reason_ids: list[ReasonId] = Field(default_factory=list, max_length=6)
     alerts: Optional[Alerts] = None
+    stage: Stage = "holding"
 
 
 class OverviewRequest(BaseModel):
@@ -424,7 +464,8 @@ def overview(body: OverviewRequest, db: Session = Depends(get_db)):
     rows, feed = [], {}
     for holding in body.holdings:
         ticker = holding.ticker.upper()
-        base = {"id": holding.id, "ticker": ticker, "bought_on": holding.bought_on.isoformat(), "threshold": holding.threshold}
+        base = {"id": holding.id, "ticker": ticker, "bought_on": holding.bought_on.isoformat(), "threshold": holding.threshold,
+                "stage": holding.stage}
         company = companies.get(ticker)
         if company is None or as_of <= holding.bought_on:
             rows.append({**base, "error": "ไม่รู้จักหุ้นตัวนี้" if company is None else "วันที่ซื้ออยู่หลังวันสุดท้ายที่มีราคา"})
@@ -445,6 +486,8 @@ def overview(body: OverviewRequest, db: Session = Depends(get_db)):
         for item in latest[:3]:
             feed.setdefault(item["id"], {**item, "tickers": []})["tickers"].append(ticker)
         market = checked["evidence"]["market"]
+        if holding.stage == "watching":
+            checked = reword_for_watching(checked)
         rows.append({**base, "name": company["name"], "period": checked["period"], "days_held": (end - start).days,
                      "change_pct": checked["rule"]["change_pct"], "hit": checked["rule"]["hit"],
                      "crossed_on": crossed.isoformat() if crossed else None,
@@ -472,10 +515,12 @@ class TypedReason(BaseModel):
     ticker: str = Field(..., min_length=1, max_length=20)
     text: str = Field(..., min_length=1, max_length=200)
     ai_code: Optional[str] = Field(default=None, max_length=200)
+    ai_key: Optional[OwnKey] = None
 
 
 @router.post("/tiny/match")
 def match_typed_reason(body: TypedReason, request: Request, db: Session = Depends(get_db)):
     """Which checkable options a reason the user typed corresponds to. The user decides whether to use them."""
+    model, may_call, own_key = _model_for(body.ai_key, body.ai_code, request)
     options = reason_options(_company(db, body.ticker))
-    return match_for_user(db, gemini_from_env(), body.text, options, _may_use_model(body.ai_code, request))
+    return match_for_user(db, model, body.text, options, may_call, own_key=own_key)

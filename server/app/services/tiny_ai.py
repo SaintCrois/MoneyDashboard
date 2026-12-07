@@ -32,6 +32,7 @@ import threading
 import time
 from collections import deque
 from typing import Callable, Optional
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 RELATIONS = {
@@ -94,7 +95,22 @@ Model = Callable[[str, str, dict], tuple]
 
 
 class ModelProblem(Exception):
-    """The model could not be reached or did not answer in the agreed shape."""
+    """The model could not be reached or did not answer in the agreed shape.
+
+    ``why`` is "key" when the provider refused the key, "quota" when the key's allowance
+    is used up, and "other" for everything else. Only the wording shown to the person changes.
+    """
+
+    def __init__(self, message: str, why: str = "other"):
+        super().__init__(message)
+        self.why = why
+
+
+FAILED_NOTES = {
+    "key": "คีย์ AI นี้ใช้ไม่ได้ ลองตรวจคีย์ในหน้าตั้งค่า ผลในการ์ดนี้จึงมาจากโค้ดอย่างเดียว",
+    "quota": "โควตาของคีย์ AI นี้หมดหรือถูกจำกัดชั่วคราว ผลในการ์ดนี้จึงมาจากโค้ดอย่างเดียว",
+    "other": "AI ตอบไม่สำเร็จ ผลในการ์ดนี้จึงมาจากโค้ดอย่างเดียว",
+}
 
 
 def gives_advice(sentence: str) -> bool:
@@ -195,11 +211,12 @@ def read_news(reasons: list, articles: list, model: Model) -> dict:
     }, ensure_ascii=False)
     try:
         data, usage = model(READ_SYSTEM, user, READ_SCHEMA)
-    except Exception:  # the check must still return its code-computed parts
+    except Exception as exc:  # the check must still return its code-computed parts
         logger.warning("Tiny AI step failed; the check is returned from code alone", exc_info=True)
+        why = getattr(exc, "why", "other")
         return {"connected": True, "model": getattr(model, "name", "model"), "items": [], "dropped": {},
                 "read": {"articles": len(articles), "reasons": len(reasons)}, "usage": {}, "state": "failed",
-                "error": "AI ตอบไม่สำเร็จ ผลในการ์ดนี้จึงมาจากโค้ดอย่างเดียว"}
+                "error": FAILED_NOTES.get(why, FAILED_NOTES["other"])}
 
     by_id = {a["id"]: a for a in articles}
     reason_ids = {r["id"] for r in reasons}
@@ -285,8 +302,11 @@ MATCH_SCHEMA = {
 }
 
 
-def match_reason(text: str, options: list, model: Model) -> list:
-    """Up to two option ids that a typed reason corresponds to. Empty when none fits or the model fails."""
+def match_reason(text: str, options: list, model: Model, problems: Optional[list] = None) -> list:
+    """Up to two option ids that a typed reason corresponds to. Empty when none fits or the model fails.
+
+    When the model fails and ``problems`` is given, why it failed is appended to it.
+    """
     allowed = [o["id"] for o in options if o.get("checkable")]
     if not (text or "").strip() or not allowed:
         return []
@@ -295,8 +315,10 @@ def match_reason(text: str, options: list, model: Model) -> list:
                       ensure_ascii=False)
     try:
         data, _ = model(MATCH_SYSTEM, user, MATCH_SCHEMA)
-    except Exception:
+    except Exception as exc:
         logger.warning("Tiny AI could not match a typed reason", exc_info=True)
+        if problems is not None:
+            problems.append(getattr(exc, "why", "other"))
         return []
     picked = data.get("option_ids", []) if isinstance(data, dict) else []
     return list(dict.fromkeys(i for i in picked if i in allowed))[:2]
@@ -347,6 +369,12 @@ def _gemini_schema(schema: dict) -> dict:
     return out
 
 
+# The shape of a provider key a visitor may bring. Checked before the key is used anywhere.
+OWN_KEY_SHAPE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+# The model a visitor's own key is used with when the server names none.
+OWN_KEY_MODEL = "gemini-3.5-flash-lite"
+
+
 def gemini_from_env() -> Optional[Model]:
     """A Gemini-backed model when GEMINI_API_KEY and GEMINI_MODEL are set, otherwise None.
 
@@ -355,7 +383,23 @@ def gemini_from_env() -> Optional[Model]:
     key, name = os.getenv("GEMINI_API_KEY", "").strip(), os.getenv("GEMINI_MODEL", "").strip()
     if not key or not name:
         return None
+    return _gemini(key, name)
 
+
+def gemini_with_key(key: Optional[str]) -> Optional[Model]:
+    """A Gemini-backed model that spends the visitor's own key, or None when the key has the wrong shape.
+
+    The key is held only for this one request: it is never stored, logged or sent back.
+    """
+    key = (key or "").strip()
+    if not OWN_KEY_SHAPE.match(key):
+        return None
+    model = _gemini(key, os.getenv("GEMINI_MODEL", "").strip() or OWN_KEY_MODEL)
+    model.own_key = True
+    return model
+
+
+def _gemini(key: str, name: str) -> Model:
     def call(system: str, user: str, schema: dict) -> tuple:
         if not _take_call_slot():
             raise ModelProblem("The per-minute allowance of model calls is used up")
@@ -375,13 +419,18 @@ def gemini_from_env() -> Optional[Model]:
             usage = answer.get("usageMetadata", {})
             return json.loads(text), {"input_tokens": usage.get("promptTokenCount"),
                                       "output_tokens": usage.get("candidatesTokenCount")}
+        except HTTPError as exc:
+            # The provider's answer body can repeat parts of the request, so it is not kept.
+            why = "key" if exc.code in (400, 401, 403) else "quota" if exc.code == 429 else "other"
+            raise ModelProblem(f"Gemini answered with status {exc.code}", why) from None
         except Exception as exc:
             raise ModelProblem("Gemini did not return a usable answer") from exc
 
     call.name = name
+    call.own_key = False
     return call
 
 
 __all__ = ["LEANS", "RELATIONS", "read_news", "match_reason", "numbers_in", "invented_numbers", "gives_advice",
            "forecasts_price", "problem_in",
-           "gemini_from_env", "ModelProblem", "MAX_ARTICLES"]
+           "gemini_from_env", "gemini_with_key", "ModelProblem", "MAX_ARTICLES", "FAILED_NOTES"]

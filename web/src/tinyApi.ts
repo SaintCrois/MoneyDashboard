@@ -100,6 +100,8 @@ export interface AiOverview {
 export interface AiRead {
   connected: boolean;
   overview?: AiOverview[];
+  /** The news items that were sent to the model for this reading, so every sentence can be traced. */
+  sources?: NewsRef[];
   /** What the news as a whole are about, and what they raise that the person did not record. After the checks. */
   brief?: { summary?: string; not_recorded?: string };
   /** How many of the news items the model tied to a recorded reason, and how many it said are not about any. */
@@ -127,6 +129,24 @@ export interface AiSession {
   code_required: boolean;
   /** False when a code is required but none is set, so nobody can ask for AI here. */
   can_ask: boolean;
+  /** A visitor may bring their own provider key; this says which provider and model it is used with. */
+  own_key?: { allowed: boolean; provider: string; model: string };
+}
+
+/**
+ * What a request for an AI reading carries: the team's code, or the visitor's own provider key.
+ * Either is sent with that one request only.
+ */
+export interface AiAsk {
+  code?: string;
+  key?: string;
+}
+
+/** Figures anyone can count again, from the server's own tables. */
+export interface AiStats {
+  today: { calls: number; input_tokens: number; output_tokens: number; daily_limit: number };
+  stored: { readings: number; sentences_kept: number; sentences_cut: number; cut_by_reason: Record<string, number> };
+  note: string;
 }
 
 /** One bar of the comparison: the stock, its same-sector peers, or the market. */
@@ -256,6 +276,7 @@ export interface OverviewHolding {
   name: string;
   bought_on: string;
   threshold: number;
+  stage?: Stage;
   period: { start: string; end: string };
   days_held: number;
   change_pct: number;
@@ -309,11 +330,25 @@ export interface Trigger {
   detail: string;
 }
 
+/** "holding" is a stock the user bought. "watching" is one they are looking at and have not bought. */
+export type Stage = "holding" | "watching";
+/** Where the idea came from, in the user's own answer. */
+export type IdeaFrom = "self" | "friend" | "social" | "research" | "ai";
+/** What the user said they intend to do if the reason stops being true. Their plan, never Tiny's advice. */
+export interface NotePlan {
+  choice: "review" | "talk" | null;
+  text?: string | null;
+}
+
 export interface Note {
   id: string;
   ticker: string;
   name: string;
+  /** The purchase day, or for a watched stock the day the user started watching. */
   bought_on: string;
+  stage?: Stage;
+  idea_from?: IdeaFrom;
+  plan?: NotePlan;
   reasons: NotedReason[];
   /** Call back when the price is down this many percent since the purchase. */
   threshold: number;
@@ -363,6 +398,25 @@ export function checkProblem(error: unknown): string {
     : "ไทนี่เช็กไม่สำเร็จ ลองอีกครั้ง";
 }
 
+/** The request fields for an AI reading. An own key wins over a code: nothing of the team's is spent. */
+function askFields(ask?: AiAsk): { ai_key?: string; ai_code?: string } {
+  if (!ask) return {};
+  if (ask.key) return { ai_key: ask.key };
+  return ask.code === undefined ? {} : { ai_code: ask.code };
+}
+
+/** The words for the day counting starts from: the purchase day, or the day the user started watching. */
+export function stageWords(stage?: Stage) {
+  return stage === "watching"
+    ? { day: "วันที่เริ่มดู", since: "นับจากวันที่คุณเริ่มดู", did: "เริ่มดู", during: "ในช่วงที่ดูอยู่", state: "กำลังดูอยู่ ยังไม่ซื้อ" }
+    : { day: "วันที่ซื้อ", since: "นับจากวันที่คุณซื้อ", did: "ซื้อ", during: "ในช่วงที่ถือ", state: "ซื้อแล้ว" };
+}
+
+/** A sentence the server wrote for a purchase, reworded for a stock that is only being watched. */
+export function forStage(text: string, stage?: Stage): string {
+  return stage === "watching" ? text.replaceAll("วันที่ซื้อ", "วันที่เริ่มดู").replaceAll("ในช่วงที่ถือ", "ในช่วงที่ดูอยู่") : text;
+}
+
 const post = (path: string, body: unknown) =>
   fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -375,14 +429,14 @@ export const tinyApi = {
     ),
   /** `outlets` limits the news to the sources the visitor chose; null uses every source. */
   /**
-   * `aiCode` is given only when the person asked for the AI reading of this check; it is the
-   * team's code they typed for this one request. Without it the check runs on code alone.
+   * `ask` is given only when the person asked for the AI reading of this check: the team's
+   * code they typed, or their own provider key. Without it the check runs on code alone.
    */
   check: (
-    note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold" | "alerts">,
+    note: Pick<Note, "ticker" | "bought_on" | "reasons" | "threshold" | "alerts" | "stage">,
     asOf: string,
     outlets: string[] | null = null,
-    aiCode?: string,
+    ask?: AiAsk,
   ) =>
     post("/api/tiny/check", {
       ticker: note.ticker,
@@ -392,10 +446,17 @@ export const tinyApi = {
       drop_threshold_pct: note.threshold,
       outlets,
       ...(note.alerts ? { alerts: note.alerts } : {}),
-      ...(aiCode === undefined ? {} : { ai_code: aiCode }),
+      ...(note.stage === "watching" ? { stage: "watching" } : {}),
+      ...askFields(ask),
     }).then((r) => json<CheckResult>(r)),
+  /** Which checkable options a reason typed in the user's own words is close to. The user decides. */
+  match: (ticker: string, text: string, ask: AiAsk) =>
+    post("/api/tiny/match", { ticker, text, ...askFields(ask) }).then((r) =>
+      json<{ connected: boolean; locked?: boolean; used_up?: boolean; error?: string; options: ReasonOption[] }>(r),
+    ),
+  stats: () => fetch("/api/tiny/stats").then((r) => json<AiStats>(r)),
   /** Every recorded purchase side by side. Code only: this never asks for the AI reading. */
-  overview: (notes: Pick<Note, "id" | "ticker" | "bought_on" | "reasons" | "threshold" | "alerts">[], outlets: string[] | null = null) =>
+  overview: (notes: Pick<Note, "id" | "ticker" | "bought_on" | "reasons" | "threshold" | "alerts" | "stage">[], outlets: string[] | null = null) =>
     post("/api/tiny/overview", {
       holdings: notes.slice(0, 30).map((note) => ({
         id: note.id,
@@ -404,6 +465,7 @@ export const tinyApi = {
         threshold: note.threshold,
         reason_ids: note.reasons.map((r) => r.id),
         ...(note.alerts ? { alerts: note.alerts } : {}),
+        ...(note.stage === "watching" ? { stage: "watching" } : {}),
       })),
       outlets,
     }).then((r) => json<Overview>(r)),

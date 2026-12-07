@@ -1,4 +1,4 @@
-import { type CheckResult, type Note, type NotedReason, type TraceStep } from "../tinyApi";
+import { type CheckResult, type IdeaFrom, type Note, type NotedReason, type NotePlan, type TraceStep } from "../tinyApi";
 
 /** Shared constants and shapes for Tiny's chat and its behind-the-scenes view. */
 
@@ -30,11 +30,45 @@ export const AUTO_BEAT_MS = 1300;
 export const OUTLETS_KEY = "tiny.outlets";
 export const SIMULATED_NOTE = "LINE บัญชี Trinity และผู้แนะนำการลงทุน เป็นของจำลองในต้นแบบนี้";
 
-export type Step = "stock" | "bought" | "reasons" | "rule" | "saved" | "checking" | "checked";
+export type Step = "stock" | "bought" | "idea" | "reasons" | "rule" | "plan" | "saved" | "checking" | "checked";
+
+/** Where the idea came from. One tap; it is the user's own answer, not a reason and not judged. */
+export const IDEA_SOURCES: { key: IdeaFrom; label: string }[] = [
+  { key: "self", label: "คิดและหาข้อมูลเอง" },
+  { key: "friend", label: "คนรู้จักบอก" },
+  { key: "social", label: "คลิปหรือโพสต์ในโซเชียล" },
+  { key: "research", label: "บทวิเคราะห์ของโบรกเกอร์" },
+  { key: "ai", label: "ถาม AI" },
+];
+export const IDEA_LABEL = Object.fromEntries(IDEA_SOURCES.map((item) => [item.key, item.label])) as Record<IdeaFrom, string>;
+
+/**
+ * What the user intends to do if the reason stops being true. These are the user's own
+ * plans; Tiny repeats them back on the day of the check and never suggests one.
+ */
+export const PLAN_CHOICES: { key: "review" | "talk"; label: string }[] = [
+  { key: "review", label: "กลับมาทบทวนเองก่อน" },
+  { key: "talk", label: "ขอคุยกับผู้แนะนำ" },
+];
+
+/** The plan in the user's words, or "" when none was set. */
+export function planText(plan?: NotePlan): string {
+  if (!plan) return "";
+  const chosen = PLAN_CHOICES.find((item) => item.key === plan.choice)?.label ?? "";
+  const typed = (plan.text ?? "").trim();
+  return [chosen, typed].filter(Boolean).join(" และ ");
+}
+
+/** Where the check a person opened in full is kept, so the full page shows exactly what the chat showed. */
+export const FULL_CHECK_KEY = "tiny.fullCheck";
+export interface FullCheck {
+  note: Note;
+  result: CheckResult;
+}
 
 /** `at` is the clock time the message appeared, shown beside the bubble as in a messaging app. */
 export type Msg =
-  | { id: number; at?: string; from: "tiny" | "me"; kind: "text"; text: string; sub?: string }
+  | { id: number; at?: string; from: "tiny" | "me"; kind: "text"; text: string; sub?: string; link?: { href: string; label: string } }
   | { id: number; at?: string; from: "tiny"; kind: "card"; note: Note; result: CheckResult }
   | { id: number; at?: string; from: "tiny"; kind: "consent"; note: Note; result: CheckResult; answered?: "yes" | "no" }
   | { id: number; at?: string; from: "tiny"; kind: "handoff"; note: Note; result: CheckResult };
@@ -96,8 +130,10 @@ export const PIPELINE = [
 export const BEHIND_NOW: Record<Step, string> = {
   stock: "รอผู้ใช้เลือกหุ้น ยังไม่มีอะไรถูกส่งไปที่เซิร์ฟเวอร์",
   bought: "ระบบไปถามเซิร์ฟเวอร์ว่าหุ้นตัวนี้มีเหตุผลข้อไหนที่เช็กได้ ดูบรรทัดล่างสุด",
-  reasons: "เหตุผลที่เลือกอยู่ในเบราว์เซอร์ของผู้ใช้ ยังไม่ได้ส่งไปไหน",
-  rule: "รอระดับราคา ครบแล้วจะจดเก็บไว้ในเบราว์เซอร์",
+  idea: "คำตอบว่าได้ไอเดียมาจากไหนอยู่ในเบราว์เซอร์ของผู้ใช้ ไม่ได้ส่งไปไหน",
+  reasons: "เหตุผลที่เลือกอยู่ในเบราว์เซอร์ของผู้ใช้ ข้อความที่พิมพ์เองถูกส่งให้ AI เฉพาะเมื่อผู้ใช้กดขอให้จับคู่",
+  rule: "รอคำตอบว่าอะไรจะทำให้เหตุผลไม่จริง และจะให้กลับมาเมื่อไร",
+  plan: "รอแผนของผู้ใช้เอง ครบแล้วจะจดเก็บไว้ในเบราว์เซอร์",
   saved: "จดเสร็จแล้ว รอวันที่จะเช็ก พอกดข้ามวัน ระบบจะทำเจ็ดขั้นในภาพข้างล่าง",
   checking: "กำลังทำเจ็ดขั้นในภาพข้างล่าง",
   checked: "ทำครบเจ็ดขั้นแล้ว เส้นในภาพบอกว่าแต่ละขั้นอ่านข้อมูลอย่างไหน",
@@ -125,5 +161,5 @@ export const STEP_READS: SourceKey[][] = [
 ];
 
 /** The parts of the result card, and which part each step ends up in. */
-export type CardPart = "summary" | "reasons" | "news" | "parts";
-export const STEP_FEEDS: CardPart[] = ["summary", "parts", "summary", "news", "news", "reasons", "reasons"];
+export type CardPart = "summary" | "reasons" | "news" | "parts" | "signals";
+export const STEP_FEEDS: CardPart[] = ["parts", "parts", "signals", "news", "news", "reasons", "reasons"];

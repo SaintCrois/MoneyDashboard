@@ -1,0 +1,86 @@
+import { type IdeaFrom, type Note } from "../tinyApi";
+import { IDEA_LABEL, planText } from "./model";
+
+/**
+ * Counts over the records kept in this browser: which reasons were written down, where the
+ * ideas came from, and how the records were completed. The same counting serves two views:
+ * the user sees which of their stocks lean on one reason, and the broker's view shows, in
+ * aggregate and without names, why customers bought.
+ */
+
+export interface Tally {
+  label: string;
+  count: number;
+  /** The stocks behind this row, for the user's own view. */
+  tickers: string[];
+}
+
+function tally(rows: { label: string; ticker: string }[]): Tally[] {
+  const byLabel = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (!byLabel.has(row.label)) byLabel.set(row.label, new Set());
+    byLabel.get(row.label)!.add(row.ticker);
+  }
+  return [...byLabel.entries()]
+    .map(([label, tickers]) => ({ label, count: tickers.size, tickers: [...tickers].sort() }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "th"));
+}
+
+/** How many different stocks rest on each recorded reason. A typed reason counts under "พิมพ์เอง". */
+export function reasonTally(notes: Note[]): Tally[] {
+  return tally(notes.flatMap((note) => note.reasons.map((reason) => ({ label: reason.typed ? "เหตุผลที่พิมพ์เอง" : reason.text, ticker: note.ticker }))));
+}
+
+/** Reasons that more than one of the user's stocks rest on. */
+export function sharedReasons(notes: Note[]): Tally[] {
+  return reasonTally(notes.filter((note) => note.reasons.length)).filter((row) => row.count > 1 && row.label !== "เหตุผลที่พิมพ์เอง");
+}
+
+/** Where the ideas came from, among the records that say. */
+export function ideaTally(notes: Note[]): Tally[] {
+  return tally(notes.filter((note) => note.idea_from).map((note) => ({ label: IDEA_LABEL[note.idea_from as IdeaFrom], ticker: note.id })));
+}
+
+/** How the records made by a person (not the sample ones) were completed, for the user test. */
+export function recordSummary(notes: Note[]) {
+  const made = notes.filter((note) => note.seconds > 0);
+  const share = (count: number) => (made.length ? Math.round((count / made.length) * 100) : 0);
+  const withSource = made.filter((note) => note.idea_from).length;
+  const withWrongIf = made.filter((note) => note.alerts?.evidence || note.alerts?.news || (note.alerts?.typed ?? "").trim()).length;
+  const withPlan = made.filter((note) => planText(note.plan)).length;
+  const watching = made.filter((note) => note.stage === "watching").length;
+  const typedOnly = made.filter((note) => note.reasons.length > 0 && note.reasons.every((reason) => reason.typed)).length;
+  return {
+    made: made.length,
+    average: made.length ? Math.round(made.reduce((sum, note) => sum + note.seconds, 0) / made.length) : null,
+    rows: [
+      { label: "บอกว่าได้ไอเดียมาจากไหน", count: withSource, share: share(withSource) },
+      { label: "บอกว่าอะไรจะทำให้เหตุผลไม่จริง", count: withWrongIf, share: share(withWrongIf) },
+      { label: "ตั้งแผนของตัวเอง", count: withPlan, share: share(withPlan) },
+      { label: "จดหุ้นที่ยังไม่ซื้อ", count: watching, share: share(watching) },
+      { label: "มีแต่เหตุผลที่พิมพ์เอง ซึ่งระบบยังเช็กให้ไม่ได้", count: typedOnly, share: share(typedOnly) },
+    ],
+  };
+}
+
+/** One line per record, tab-separated, for pasting into a sheet. No names: only what was recorded. */
+export function recordsAsText(notes: Note[]): string {
+  const head = ["หุ้น", "สถานะ", "ที่มาของไอเดีย", "จำนวนเหตุผล", "เหตุผลที่พิมพ์เอง", "สิ่งที่จะทำให้เหตุผลไม่จริง", "แผนของตัวเอง", "วินาทีที่ใช้จด"];
+  const lines = notes
+    .filter((note) => note.seconds > 0)
+    .map((note) =>
+      [
+        note.ticker,
+        note.stage === "watching" ? "กำลังดู" : "ซื้อแล้ว",
+        note.idea_from ? IDEA_LABEL[note.idea_from] : "",
+        String(note.reasons.length),
+        String(note.reasons.filter((reason) => reason.typed).length),
+        [note.alerts?.evidence ? "ตัวเลขเปลี่ยน" : "", note.alerts?.news ? "มีข่าว" : "", (note.alerts?.typed ?? "").trim()].filter(Boolean).join(" และ "),
+        planText(note.plan),
+        String(note.seconds),
+      ]
+        .map((cell) => cell.replace(/[\t\n]/g, " "))
+        .join("\t"),
+    );
+  return [head.join("\t"), ...lines].join("\n");
+}
