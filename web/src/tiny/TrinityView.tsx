@@ -1,8 +1,9 @@
 import { useStored } from "../hooks";
 import { isNote, type Note } from "../tinyApi";
 import { HandoffPreview } from "./CheckCard";
-import { ideaTally, reasonTally, type Tally } from "./insight";
-import { FULL_CHECK_KEY, type FullCheck } from "./model";
+import { ideaTally, moneyWithReasons, portfolioRows, readNotes, reasonTally, type Tally } from "./insight";
+import { FULL_CHECK_KEY, type FullCheck, type Portfolio, PORTFOLIO_KEY } from "./model";
+import { PortfolioList, SAMPLE_NOTE } from "./Portfolio";
 
 /**
  * What the broker gets from Tiny, shown as it would be seen from the broker's side.
@@ -61,9 +62,39 @@ export function WhyTheyBought() {
   );
 }
 
+/** The portfolio a customer sent as a picture: what they hold, how the money is split, and which holdings have a reason. */
+export function CustomerPortfolio() {
+  const [portfolio] = useStored<Portfolio | null>(PORTFOLIO_KEY, null);
+  const rows = portfolioRows(portfolio, readNotes());
+  if (!rows.length) {
+    return (
+      <p className="tn-fine">
+        ยังไม่มีพอร์ตในเบราว์เซอร์นี้ ในหน้า <a href="#/">ไทนี่</a> กด ส่งรูปหน้าพอร์ต ก่อนเลือกหุ้น แล้วกลับมาดูที่นี่
+      </p>
+    );
+  }
+  return (
+    <div className="tn-stack">
+      <p className="tn-fine">
+        <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span> {SAMPLE_NOTE} ของจริงอ่านจากบัญชีได้เมื่อลูกค้าผูกบัญชี
+        และส่งให้ผู้แนะนำเฉพาะเมื่อลูกค้ายินยอม
+      </p>
+      <PortfolioList rows={rows} />
+      <p>
+        เงิน {moneyWithReasons(rows)}% ของพอร์ตนี้อยู่ในหุ้นที่ลูกค้าจดเหตุผลไว้ อีก {100 - moneyWithReasons(rows)}% ยังไม่มีเหตุผล
+      </p>
+      <p className="tn-fine">
+        ผู้แนะนำเห็นว่าลูกค้าถืออะไร หนักที่ตัวไหน และตัวไหนที่ลูกค้ายังบอกเหตุผลไม่ได้ ก่อนเริ่มคุย เมื่อรวมหลายพอร์ตแบบไม่ระบุตัว
+        บริษัทเห็นว่าเงินของลูกค้าอยู่กับเรื่องอะไร ซึ่งเป็นข้อมูลประกอบการออกแบบสินค้า เช่น กองทุน ข้อนี้ยังเป็นสมมติฐานของทีม
+      </p>
+    </div>
+  );
+}
+
 /** The consultant's screen for the check that was last opened in full, or a note that there is none yet. */
 export function HandoffSample() {
   const [full] = useStored<FullCheck | null>(FULL_CHECK_KEY, null);
+  const [portfolio] = useStored<Portfolio | null>(PORTFOLIO_KEY, null);
   if (!full || !isNote(full.note) || !full.result?.reasons) {
     return (
       <p className="tn-fine">
@@ -71,7 +102,7 @@ export function HandoffSample() {
       </p>
     );
   }
-  return <HandoffPreview note={full.note} result={full.result} />;
+  return <HandoffPreview note={full.note} result={full.result} portfolio={portfolioRows(portfolio, readNotes())} />;
 }
 
 const GAINS = [
@@ -87,7 +118,7 @@ const GAINS = [
   },
   {
     title: "รู้ว่าลูกค้าซื้อเพราะอะไร",
-    text: "ระบบซื้อขายบอกได้ว่าลูกค้าซื้ออะไร แต่ไม่ได้บอกว่าซื้อเพราะอะไร และได้ไอเดียมาจากไหน บันทึกของไทนี่ให้ข้อมูลส่วนนี้ เมื่อลูกค้ายินยอม",
+    text: "ระบบซื้อขายบอกได้ว่าลูกค้าซื้ออะไร แต่ไม่ได้บอกว่าซื้อเพราะอะไร ได้ไอเดียมาจากไหน และถืออะไรอยู่ที่อื่น บันทึกและพอร์ตที่ลูกค้าส่งให้ไทนี่ให้ข้อมูลส่วนนี้ เมื่อลูกค้ายินยอม",
     state: "ในต้นแบบ บันทึกอยู่ในเบราว์เซอร์ของผู้ใช้เท่านั้น ตารางข้างล่างเป็นตัวอย่างจากเครื่องนี้",
   },
 ];

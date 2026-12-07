@@ -350,6 +350,8 @@ export interface Note {
   idea_from?: IdeaFrom;
   /** With idea_from "other": where the idea came from, in the user's own words. */
   idea_text?: string;
+  /** Money put into this stock, in baht, when the user's portfolio says so. Stays in this browser. */
+  amount?: number;
   plan?: NotePlan;
   reasons: NotedReason[];
   /** Call back when the price is down this many percent since the purchase. */

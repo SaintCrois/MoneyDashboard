@@ -4,7 +4,9 @@ import { safeUrl } from "../api";
 import { movedPct, signedPct, stageWords, thaiDate, type AiAsk, type AiItem, type AiOverview, type CheckedReason, type CheckResult, type Note, type TraceStep, type Trigger } from "../tinyApi";
 import { AiAccess } from "./AiAccess";
 import { From } from "./FlowMap";
+import { type PortfolioRow } from "./insight";
 import { type CardPart, ideaText, planText, SHOW_PART_EVENT } from "./model";
+import { PortfolioList, SAMPLE_NOTE } from "./Portfolio";
 
 /** The result card of one check, its step log, and the preview of what would be handed to a consultant. */
 
@@ -315,11 +317,11 @@ export function TraceList({ trace, aiUsed = true }: { trace: TraceStep[]; aiUsed
 }
 
 /** What the user said themselves when recording, repeated back. These are their words, never advice. */
-export function OwnWords({ note }: { note: Note }) {
+export function OwnWords({ note, weight = null }: { note: Note; weight?: number | null }) {
   const plan = planText(note.plan);
   const wrongIf = (note.alerts?.typed ?? "").trim();
   const from = ideaText(note);
-  if (!plan && !wrongIf && !from) return null;
+  if (!plan && !wrongIf && !from && weight === null) return null;
   return (
     <section className="tn-own" data-part="own">
       <h4>สิ่งที่คุณบอกไว้เองตอนจด</h4>
@@ -340,6 +342,13 @@ export function OwnWords({ note }: { note: Note }) {
           <>
             <dt>แผนของคุณถ้าไม่จริง</dt>
             <dd>{plan}</dd>
+          </>
+        ) : null}
+        {weight !== null ? (
+          <>
+            {/* The share of the money, never the loss in baht: a loss shown large makes people hold on to losers. */}
+            <dt>สัดส่วนในพอร์ตที่ส่งรูปมา</dt>
+            <dd>{weight}% ของเงินในพอร์ต</dd>
           </>
         ) : null}
       </dl>
@@ -365,6 +374,7 @@ export function CheckCard({
   onOpenFull,
   live = false,
   variant = "line",
+  weight = null,
 }: {
   note: Note;
   result: CheckResult;
@@ -376,6 +386,8 @@ export function CheckCard({
   /** True for the newest card in the chat: it answers when the flow map asks to see a part. */
   live?: boolean;
   variant?: "line" | "full";
+  /** This stock's share of the money in the portfolio the user sent, when there is one. */
+  weight?: number | null;
 }) {
   const full = variant === "full";
   const [shown, setShown] = useState<{ part: CardPart; n: number } | null>(null);
@@ -447,7 +459,7 @@ export function CheckCard({
         <AiLine result={result} onAskAi={onAskAi} />
       </section>
 
-      <OwnWords note={note} />
+      <OwnWords note={note} weight={weight} />
 
       <section data-part="signals">
         {result.triggers?.length ? (
@@ -542,7 +554,7 @@ export function CheckCard({
 }
 
 /** What the consultant would see when the user asks to talk and agrees to send it. A preview: nothing is sent. */
-export function HandoffPreview({ note, result }: { note: Note; result: CheckResult }) {
+export function HandoffPreview({ note, result, portfolio = [] }: { note: Note; result: CheckResult; portfolio?: PortfolioRow[] }) {
   const words = stageWords(note.stage);
   const fired = (result.triggers ?? []).filter((trigger) => trigger.state === "fired");
   const plan = planText(note.plan);
@@ -610,6 +622,15 @@ export function HandoffPreview({ note, result }: { note: Note; result: CheckResu
         ) : null}
         <dt>ลูกค้าขอคุยเมื่อ</dt>
         <dd>เปิดผลเช็กของวันที่ {thaiDate(result.period.end)} แล้วกดขอคุยเอง</dd>
+        {portfolio.length ? (
+          <>
+            <dt>พอร์ตที่ลูกค้าส่งรูปมา</dt>
+            <dd>
+              <PortfolioList rows={portfolio} />
+              <span className="tn-fine">{SAMPLE_NOTE} ของจริงอ่านจากบัญชีได้เมื่อลูกค้าผูกบัญชี</span>
+            </dd>
+          </>
+        ) : null}
       </dl>
       <p className="tn-fine">ผู้แนะนำการลงทุนเป็นคนให้คำแนะนำ ไทนี่ส่งให้แค่ข้อมูลที่ลูกค้ายอมให้ส่งในครั้งนี้ และไม่เสนอสินค้าใด</p>
     </figure>

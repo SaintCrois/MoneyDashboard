@@ -1,5 +1,5 @@
-import { type IdeaFrom, type Note } from "../tinyApi";
-import { IDEA_LABEL, ideaText, planText } from "./model";
+import { isNote, type IdeaFrom, type Note } from "../tinyApi";
+import { IDEA_LABEL, ideaText, planText, type Portfolio } from "./model";
 
 /**
  * Counts over the records kept in this browser: which reasons were written down, where the
@@ -83,4 +83,46 @@ export function recordsAsText(notes: Note[]): string {
         .join("\t"),
     );
   return [head.join("\t"), ...lines].join("\n");
+}
+
+/** The records kept in this browser, read when asked. Anything that lost its shape is left out. */
+export function readNotes(): Note[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
+    return Array.isArray(stored) ? stored.filter(isNote) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** One stock of the portfolio with its share of the money, and the reasons recorded for it (none when not recorded yet). */
+export interface PortfolioRow {
+  ticker: string;
+  name: string;
+  amount: number;
+  /** Percent of the money in the portfolio, a whole number. */
+  weight: number;
+  reasons: string[];
+}
+
+export function portfolioRows(portfolio: Portfolio | null, notes: Note[]): PortfolioRow[] {
+  const items = portfolio?.items ?? [];
+  const total = items.reduce((sum, item) => sum + item.amount, 0);
+  if (!total) return [];
+  return items.map((item) => ({
+    ...item,
+    weight: Math.round((item.amount / total) * 100),
+    reasons: [...new Set(notes.filter((note) => note.ticker === item.ticker).flatMap((note) => note.reasons.map((reason) => reason.text)))],
+  }));
+}
+
+/** Percent of the portfolio's money that sits in stocks with at least one recorded reason. */
+export function moneyWithReasons(rows: PortfolioRow[]): number {
+  const total = rows.reduce((sum, row) => sum + row.amount, 0);
+  return total ? Math.round((rows.filter((row) => row.reasons.length).reduce((sum, row) => sum + row.amount, 0) / total) * 100) : 0;
+}
+
+/** This stock's share of the money in the portfolio, or null when it is not in it. */
+export function weightOf(portfolio: Portfolio | null, ticker: string): number | null {
+  return portfolioRows(portfolio, []).find((row) => row.ticker === ticker)?.weight ?? null;
 }

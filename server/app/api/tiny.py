@@ -209,7 +209,7 @@ def demo(db: Session = Depends(get_db)):
         "price_days": {"first": prices["first_day"], "last": prices["last_day"]},
         "stocks": stocks,
         "how_picked": f"ช่วงที่หุ้นแต่ละตัวลงแรงที่สุดภายใน {DEMO_WINDOW_DAYS} วันทำการ ในข้อมูลราคาที่ใช้อยู่",
-        "simulated": ["LINE", "บัญชี Trinity", "ผู้แนะนำการลงทุน"],
+        "simulated": ["LINE", "บัญชี Trinity", "ผู้แนะนำการลงทุน", "การอ่านรูปหน้าพอร์ต"],
         # True only on the team's own machines: adding news and feeds is allowed there.
         "editable": editable(),
     }

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Plus, RotateCcw, Sparkles } from "lucide-react";
+import { ArrowRight, ImageUp, Plus, RotateCcw, Sparkles } from "lucide-react";
 import { Mascot } from "../Mascot";
 import { useStored } from "../hooks";
 import { checkProblem, forStage, stageWords, thaiDate, tinyApi, type AiAsk, type AiSession, type CheckResult, type Demo, type DemoStock, type IdeaFrom, type Note, type NoteAlerts, type NotedReason, type NotePlan, type ReasonOption, type Stage } from "../tinyApi";
 import { AiAccess } from "./AiAccess";
 import { CheckCard, DataPill, HandoffPreview } from "./CheckCard";
-import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, FULL_CHECK_KEY, IDEA_LABEL, IDEA_SOURCES, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, PLAN_CHOICES, planText, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
+import { moneyWithReasons, portfolioRows, readNotes, weightOf } from "./insight";
+import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, FULL_CHECK_KEY, type Holding, IDEA_LABEL, IDEA_SOURCES, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, PLAN_CHOICES, planText, type Portfolio, PORTFOLIO_KEY, SAMPLE_AMOUNTS, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
+import { PortfolioList, PortfolioShot, SAMPLE_NOTE } from "./Portfolio";
 
 /**
  * The chat with Tiny: a fixed script that records a purchase (or a stock being watched) and
@@ -85,6 +87,9 @@ export function Chat({
   const [asOf, setAsOf] = useState("");
   const [session, setSession] = useState<Pick<AiSession, "ai_connected" | "code_required">>({ ai_connected: true, code_required: true });
   const [, setLast] = useStored<LastCheck | null>("tiny.lastCheck", null);
+  const [portfolio, setPortfolio] = useStored<Portfolio | null>(PORTFOLIO_KEY, null);
+  /** The portfolio Tiny "read" from the picture, waiting for the user to say it is right. */
+  const [draft, setDraft] = useState<Holding[] | null>(null);
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
   const startedAt = useRef(0);
   /** Counts stock choices, so an answer for an earlier choice is ignored when it arrives late. */
@@ -143,6 +148,43 @@ export function Chat({
         throw error;
       },
     );
+  }
+
+  /**
+   * The user sends a picture of their portfolio screen and Tiny reads the holdings from it.
+   * Scripted in this prototype: the picture and what is "read" are a prepared sample built
+   * from the demo stocks with round amounts. No picture leaves the browser and no model is used.
+   */
+  function sendShot() {
+    const items = demo.stocks.slice(0, SAMPLE_AMOUNTS.length).map((item, index) => ({ ticker: item.ticker, name: item.name, amount: SAMPLE_AMOUNTS[index] }));
+    if (!items.length) return;
+    setDraft(items);
+    push(
+      { from: "me", kind: "shot", items },
+      { from: "tiny", kind: "text", text: `ไทนี่อ่านจากรูปได้ ${items.length} ตัว ถูกไหม`, sub: SAMPLE_NOTE },
+      { from: "tiny", kind: "port", items },
+    );
+    setStep("port");
+  }
+
+  function confirmPort(right: boolean) {
+    if (!draft) return;
+    if (right) {
+      setPortfolio({ items: draft, source: "sample", at: new Date().toISOString() });
+      push(
+        { from: "me", kind: "text", text: "ใช่ ตามนี้" },
+        {
+          from: "tiny",
+          kind: "text",
+          text: "เก็บพอร์ตไว้ในเครื่องคุณแล้ว พอร์ตบอกว่าถืออะไร ส่วนเหตุผลเป็นเรื่องของแต่ละตัว อยากเริ่มจดเหตุผลของตัวไหนก่อน",
+          link: { href: "#/notes", label: "เปิดภาพรวมของพอร์ตในเว็บ" },
+        },
+      );
+    } else {
+      push({ from: "me", kind: "text", text: "ไม่ใช่" }, { from: "tiny", kind: "text", text: "ไม่เก็บพอร์ตนี้ เลือกหุ้นที่จะจดเองได้เลย" });
+    }
+    setDraft(null);
+    setStep("stock");
   }
 
   function chooseStock(choice: DemoStock) {
@@ -321,6 +363,7 @@ export function Chat({
   function savePlan(plan: NotePlan | null) {
     if (!stock || !pending) return;
     const seconds = Math.max(1, Math.round((Date.now() - startedAt.current) / 1000));
+    const held = portfolio?.items.find((item) => item.ticker === stock.ticker);
     const saved: Note = {
       id: `${stock.ticker}-${Date.now()}`,
       ticker: stock.ticker,
@@ -329,6 +372,7 @@ export function Chat({
       stage,
       ...(ideaFrom ? { idea_from: ideaFrom } : {}),
       ...(ideaFrom === "other" && ideaTyped ? { idea_text: ideaTyped } : {}),
+      ...(held ? { amount: held.amount } : {}),
       ...(plan ? { plan } : {}),
       reasons: picked,
       threshold: pending.threshold,
@@ -449,6 +493,7 @@ export function Chat({
     setPending(null);
     setIdeaFrom(null);
     setIdeaTyped("");
+    setDraft(null);
     setStage("holding");
     setPicked([]);
     setTyped("");
@@ -490,13 +535,40 @@ export function Chat({
 
   let controls: ReactNode = null;
   if (step === "stock") {
+    const inPort = (ticker: string) => !!portfolio?.items.some((item) => item.ticker === ticker);
+    // Stocks from the portfolio the user sent come first: those are the ones they hold.
+    const ordered = [...demo.stocks].sort((a, b) => Number(inPort(b.ticker)) - Number(inPort(a.ticker)));
     controls = (
-      <div className="tn-chips" role="group" aria-label="เลือกหุ้น">
-        {demo.stocks.map((item) => (
-          <button key={item.ticker} type="button" className="tn-chip" onClick={() => chooseStock(item)}>
-            {item.ticker}
-          </button>
-        ))}
+      <div className="tn-stack">
+        <div className="tn-chips" role="group" aria-label="เลือกหุ้น">
+          {ordered.map((item) => (
+            <button key={item.ticker} type="button" className="tn-chip" data-held={inPort(item.ticker) || undefined} onClick={() => chooseStock(item)}>
+              {item.ticker}
+            </button>
+          ))}
+          {portfolio ? null : (
+            <button type="button" className="tn-btn tn-btn-ghost" onClick={sendShot}>
+              <ImageUp aria-hidden size={16} />
+              ส่งรูปหน้าพอร์ต
+            </button>
+          )}
+        </div>
+        <p className="tn-hint">
+          {portfolio
+            ? `มีพอร์ตที่ส่งรูปไว้ ${portfolio.items.length} ตัว ตัวที่อยู่ในพอร์ตมีขอบทึบ เลือกตัวที่จะจดเหตุผล`
+            : "เลือกหุ้นทีละตัว หรือส่งรูปหน้าพอร์ตจากแอปโบรกเกอร์ ไทนี่จะอ่านให้ว่าถืออะไรอยู่"}
+        </p>
+      </div>
+    );
+  } else if (step === "port" && draft) {
+    controls = (
+      <div className="tn-chips" role="group" aria-label="พอร์ตที่อ่านได้ถูกไหม">
+        <button type="button" className="tn-chip" onClick={() => confirmPort(true)}>
+          ใช่ ตามนี้
+        </button>
+        <button type="button" className="tn-chip" onClick={() => confirmPort(false)}>
+          ไม่ใช่
+        </button>
       </div>
     );
   } else if (step === "bought" && stock) {
@@ -837,6 +909,29 @@ export function Chat({
               </div>
             );
           }
+          if (msg.kind === "shot") {
+            return (
+              <div key={msg.id} ref={ref} className="tn-msg tn-msg-me">
+                {time}
+                <PortfolioShot items={msg.items} />
+              </div>
+            );
+          }
+          if (msg.kind === "port") {
+            const rows = portfolioRows({ items: msg.items, source: "sample", at: "" }, readNotes());
+            return (
+              <div key={msg.id} ref={ref} className="tn-msg tn-msg-tiny">
+                <TinyFace show={false} />
+                <div className="tn-bubble tn-bubble-port">
+                  <PortfolioList rows={rows} />
+                  <span className="tn-sub">
+                    เงินที่อยู่ในหุ้นที่มีเหตุผลจดไว้แล้ว {moneyWithReasons(rows)}% ของพอร์ต
+                  </span>
+                </div>
+                {time}
+              </div>
+            );
+          }
           if (msg.kind === "card") {
             return (
               <div key={msg.id} ref={ref} className="tn-msg tn-msg-wide">
@@ -847,6 +942,7 @@ export function Chat({
                   onAskAi={(ask) => runCheckFor(msg.note, msg.result.period.end, ask)}
                   onOpenFull={() => openFull(msg.note, msg.result)}
                   live={msg.id === lastCardId}
+                  weight={weightOf(portfolio, msg.note.ticker)}
                 />
               </div>
             );
@@ -856,7 +952,8 @@ export function Chat({
               <div key={msg.id} ref={ref} className="tn-msg tn-msg-tiny">
                 <TinyFace show={opensRun} />
                 <div className="tn-bubble">
-                  ไทนี่จะส่งสิ่งที่คุณจดไว้ (หุ้น เหตุผล ที่มาของไอเดีย และแผนของคุณ) กับผลเช็กครั้งนี้ ให้ผู้แนะนำการลงทุนของ Trinity ยอมให้ส่งไหม
+                  ไทนี่จะส่งสิ่งที่คุณจดไว้ (หุ้น เหตุผล ที่มาของไอเดีย และแผนของคุณ){portfolio ? " พอร์ตที่คุณส่งรูปมา" : ""} กับผลเช็กครั้งนี้
+                  ให้ผู้แนะนำการลงทุนของ Trinity ยอมให้ส่งไหม
                   <span className="tn-sub">ต้นแบบนี้ยังไม่ส่งจริง</span>
                   {msg.answered ? null : (
                     <span className="tn-consent">
@@ -874,7 +971,7 @@ export function Chat({
           }
           return (
             <div key={msg.id} ref={ref} className="tn-msg tn-msg-wide">
-              <HandoffPreview note={msg.note} result={msg.result} />
+              <HandoffPreview note={msg.note} result={msg.result} portfolio={portfolioRows(portfolio, readNotes())} />
             </div>
           );
         })}

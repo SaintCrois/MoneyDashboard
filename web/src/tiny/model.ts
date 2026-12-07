@@ -28,9 +28,29 @@ export type ExtraSignal = (typeof EXTRA_SIGNALS)[number]["key"];
 export const AUTO_BEAT_MS = 1300;
 /** Which news sources this browser's checks use. null means every source. */
 export const OUTLETS_KEY = "tiny.outlets";
-export const SIMULATED_NOTE = "LINE บัญชี Trinity และผู้แนะนำการลงทุน เป็นของจำลองในต้นแบบนี้";
+export const SIMULATED_NOTE = "LINE บัญชี Trinity ผู้แนะนำการลงทุน และการอ่านรูปหน้าพอร์ต เป็นของจำลองในต้นแบบนี้";
 
-export type Step = "stock" | "bought" | "idea" | "reasons" | "rule" | "plan" | "saved" | "checking" | "checked";
+/**
+ * The user's portfolio, as Tiny would read it from a picture of their broker's portfolio
+ * screen. In this prototype nothing is read from a picture: pressing the button sends a
+ * prepared sample, and every place that shows it says so. It stays in this browser.
+ */
+export const PORTFOLIO_KEY = "tiny.portfolio";
+export interface Holding {
+  ticker: string;
+  name: string;
+  /** Money put into the stock, in baht. */
+  amount: number;
+}
+export interface Portfolio {
+  items: Holding[];
+  source: "sample";
+  at: string;
+}
+/** Round amounts for the sample portfolio, largest first. Made up; they come from no data file. */
+export const SAMPLE_AMOUNTS = [40000, 30000, 20000, 10000];
+
+export type Step = "stock" | "port" | "bought" | "idea" | "reasons" | "rule" | "plan" | "saved" | "checking" | "checked";
 
 /** Where the idea came from. One tap; it is the user's own answer, not a reason and not judged. */
 export const IDEA_SOURCES: { key: IdeaFrom; label: string }[] = [
@@ -75,6 +95,8 @@ export interface FullCheck {
 /** `at` is the clock time the message appeared, shown beside the bubble as in a messaging app. */
 export type Msg =
   | { id: number; at?: string; from: "tiny" | "me"; kind: "text"; text: string; sub?: string; link?: { href: string; label: string } }
+  | { id: number; at?: string; from: "me"; kind: "shot"; items: Holding[] }
+  | { id: number; at?: string; from: "tiny"; kind: "port"; items: Holding[] }
   | { id: number; at?: string; from: "tiny"; kind: "card"; note: Note; result: CheckResult }
   | { id: number; at?: string; from: "tiny"; kind: "consent"; note: Note; result: CheckResult; answered?: "yes" | "no" }
   | { id: number; at?: string; from: "tiny"; kind: "handoff"; note: Note; result: CheckResult };
@@ -135,6 +157,7 @@ export const PIPELINE = [
 
 export const BEHIND_NOW: Record<Step, string> = {
   stock: "รอผู้ใช้เลือกหุ้น ยังไม่มีอะไรถูกส่งไปที่เซิร์ฟเวอร์",
+  port: "รอผู้ใช้ยืนยันพอร์ตที่อ่านได้ ในต้นแบบเป็นพอร์ตตัวอย่าง ไม่มีรูปถูกส่งไปที่ไหน",
   bought: "ระบบไปถามเซิร์ฟเวอร์ว่าหุ้นตัวนี้มีเหตุผลข้อไหนที่เช็กได้ ดูบรรทัดล่างสุด",
   idea: "คำตอบว่าได้ไอเดียมาจากไหนอยู่ในเบราว์เซอร์ของผู้ใช้ ไม่ได้ส่งไปไหน",
   reasons: "เหตุผลที่เลือกอยู่ในเบราว์เซอร์ของผู้ใช้ ข้อความที่พิมพ์เองถูกส่งให้ AI เฉพาะเมื่อผู้ใช้กดขอให้จับคู่",

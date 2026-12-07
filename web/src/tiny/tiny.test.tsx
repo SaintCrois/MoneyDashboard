@@ -5,8 +5,8 @@ import { SettingsPage } from "../pages/Settings";
 import { TinyCheckPage, TinyNotesPage, TinyPage } from "../pages/Tiny";
 import { AI_KEY_STORE } from "./aiKey";
 import { AiBrief, HandoffPreview, ReasonRow } from "./CheckCard";
-import { recordSummary, sharedReasons } from "./insight";
-import { FULL_CHECK_KEY, LEVEL_LIMITS, typedLevel } from "./model";
+import { moneyWithReasons, portfolioRows, recordSummary, sharedReasons, weightOf } from "./insight";
+import { FULL_CHECK_KEY, LEVEL_LIMITS, PORTFOLIO_KEY, typedLevel } from "./model";
 import { ApiError, checkProblem, forStage, isNote, movedPct, signedPct, thaiDate, type CheckResult, type Demo, type Inventory, type Note } from "../tinyApi";
 
 /** A made-up value with the shape of a provider key. Used only inside these tests. */
@@ -420,6 +420,65 @@ describe("the chat, from picking a stock to the result card", () => {
     expect(card.querySelector('[data-part="own"]')?.textContent).toContain("ฟังจากงานสัมมนาของมหาวิทยาลัย");
   });
 
+  it("takes a picture of the portfolio as a scripted step, says it is a sample, and keeps the portfolio in this browser", async () => {
+    fakeBackend();
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /ส่งรูปหน้าพอร์ต/ }));
+    // Tiny says plainly that nothing was read from a real picture.
+    expect(await screen.findByText(/ไทนี่อ่านจากรูปได้ 1 ตัว/)).toBeTruthy();
+    expect(document.body.textContent).toContain("ยังไม่ได้อ่านรูปจริง");
+    expect(localStorage.getItem(PORTFOLIO_KEY)).toBeNull();             // nothing is kept before the user agrees
+    fireEvent.click(screen.getByRole("button", { name: "ใช่ ตามนี้" }));
+    const kept = JSON.parse(localStorage.getItem(PORTFOLIO_KEY) ?? "null");
+    expect(kept).toMatchObject({ source: "sample", items: [{ ticker: "AOT", amount: 40000 }] });
+    expect(sent).toHaveLength(0);                                        // no picture and no portfolio went to the server
+    // The stock is then recorded as usual; the money in it comes from the portfolio.
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "คนรู้จักบอก" }));
+    fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
+    fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ราคาลงเกิน 15%" }));
+    fireEvent.click(screen.getByRole("button", { name: /ตั้งตามนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ขอคุยกับผู้แนะนำ" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ข้ามไปวันนี้/ }));
+    const card = await screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
+    expect(JSON.parse(localStorage.getItem("tiny.notes") ?? "[]")[0]).toMatchObject({ ticker: "AOT", amount: 40000 });
+    // The card shows the share of the money, never the loss in baht.
+    const own = card.querySelector('[data-part="own"]')?.textContent ?? "";
+    expect(own).toContain("100% ของเงินในพอร์ต");
+    expect(card.textContent).not.toContain("บาท");
+    // The consultant sees the portfolio only after the user agrees, and it is marked as a sample.
+    fireEvent.click([...card.querySelectorAll("button")].find((button) => /ขอคุยกับผู้แนะนำ/.test(button.textContent ?? ""))!);
+    expect(await screen.findByText(/พอร์ตที่คุณส่งรูปมา กับผลเช็กครั้งนี้/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "ยอมให้ส่ง" }));
+    const handoff = document.querySelector(".tn-handoff")?.textContent ?? "";
+    expect(handoff).toContain("พอร์ตที่ลูกค้าส่งรูปมา");
+    expect(handoff).toContain("40,000 บาท");
+    expect(handoff).toContain("เหตุผลที่จดไว้: การท่องเที่ยวและการเดินทางกำลังฟื้น");
+    expect(handoff).toContain("ยังไม่ได้อ่านรูปจริง");
+  });
+
+  it("lets a key be given right where the AI is asked for, without visiting the settings page", async () => {
+    fakeBackend();
+    const card = await recordAndCheck();
+    fireEvent.click([...card.querySelectorAll("button")].find((button) => /ใส่คีย์ AI ของคุณเองตรงนี้/.test(button.textContent ?? ""))!);
+    const field = card.querySelector('.tn-access-key input[type="password"]') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "bad key" } });
+    fireEvent.click(screen.getByRole("button", { name: "เก็บคีย์" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("รูปแบบไม่ถูก");
+    expect(localStorage.getItem(AI_KEY_STORE)).toBeNull();
+    // The field stays open after a refused key, so the person can correct it.
+    fireEvent.change(card.querySelector('.tn-access-key input[type="password"]') as HTMLInputElement, { target: { value: OWN_KEY } });
+    fireEvent.click(screen.getByRole("button", { name: "เก็บคีย์" }));
+    expect(localStorage.getItem(AI_KEY_STORE)).toBe(OWN_KEY);
+    await waitFor(() => expect(card.textContent).toContain("ใช้คีย์ AI ของคุณเองที่เก็บในเบราว์เซอร์นี้"));
+    expect(card.querySelector('input[type="password"]')).toBeNull();     // neither the code nor the key field is left on the card
+    fireEvent.click(screen.getByRole("button", { name: "ให้ AI อ่านข่าว" }));
+    await waitFor(() => expect(screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })).toHaveLength(2));
+    expect(sent.filter((call) => call.url === "/api/tiny/check").pop()!.body.ai_key).toBe(OWN_KEY);
+  });
+
   it("offers the checkable reasons close to what the user typed, and leaves the choice to the user", async () => {
     localStorage.setItem(AI_KEY_STORE, OWN_KEY);
     fakeBackend();
@@ -477,6 +536,16 @@ describe("what the broker would see", () => {
     expect(screenText).toContain("ขอคุยกับผู้แนะนำ");
     expect(screenText).toContain("ไม่เสนอสินค้าใด");
     expect(screenText).toContain("ยังไม่ได้ส่งจริง");
+  });
+
+  it("splits a portfolio by money and says how much of it has a recorded reason", () => {
+    const portfolio = { source: "sample" as const, at: "", items: [{ ticker: "AOT", name: "", amount: 30000 }, { ticker: "IVL", name: "", amount: 10000 }] };
+    const rows = portfolioRows(portfolio, [note({ ticker: "AOT" })]);
+    expect(rows.map((row) => [row.ticker, row.weight, row.reasons.length])).toEqual([["AOT", 75, 1], ["IVL", 25, 0]]);
+    expect(moneyWithReasons(rows)).toBe(75);
+    expect(weightOf(portfolio, "IVL")).toBe(25);
+    expect(weightOf(portfolio, "PTTEP")).toBeNull();
+    expect(portfolioRows(null, [])).toEqual([]);
   });
 
   it("counts which reasons several stocks rest on, and how the records were completed", () => {

@@ -17,8 +17,9 @@ import {
   type OverviewHolding,
 } from "../tinyApi";
 import { CheckCard, DataPill, SourceLink, Triggers } from "./CheckCard";
-import { sharedReasons } from "./insight";
-import { OUTLETS_KEY } from "./model";
+import { moneyWithReasons, portfolioRows, sharedReasons } from "./insight";
+import { OUTLETS_KEY, type Portfolio, PORTFOLIO_KEY } from "./model";
+import { PortfolioList, SAMPLE_NOTE } from "./Portfolio";
 
 /**
  * The dashboard of everything the user recorded: each stock since its purchase, next to the
@@ -223,6 +224,7 @@ function Heat({ value, points = false }: { value: number | null; points?: boolea
 }
 
 export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: Note[]; setNotes: (notes: Note[]) => void }) {
+  const [portfolio, setPortfolio] = useStored<Portfolio | null>(PORTFOLIO_KEY, null);
   // Notes are kept newest first, so the first record of each stock and purchase day is the latest one.
   const notes = useMemo(() => {
     const seen = new Set<string>();
@@ -301,6 +303,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
 
   const failed = data.holdings.filter((h) => "error" in h);
   const shared = sharedReasons(notes);
+  const held = portfolioRows(portfolio, notes);
   // A real row to explain the "ต่างตลาด" column with: the one being looked at.
   const marketBar = current?.bars.find((bar) => bar.key === "market");
   const marketGap = current?.gaps.find((gap) => gap.key === "market");
@@ -328,6 +331,21 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
       <p className="tn-fine tn-ov-asof">
         ข้อมูลถึง {thaiDate(data.as_of)} <DataPill mode={data.data_mode} /> {data.note}
       </p>
+      {held.length ? (
+        <section className="tn-panel tn-ov-port" aria-label="พอร์ตที่คุณส่งรูปมา">
+          <h2>พอร์ตที่คุณส่งรูปมา</h2>
+          <PortfolioList rows={held} />
+          <p className="tn-fine">
+            เงิน {moneyWithReasons(held)}% ของพอร์ตอยู่ในหุ้นที่คุณจดเหตุผลไว้แล้ว ตัวที่ยังไม่ได้จด จดได้ที่หน้า <a href="#/">ไทนี่</a>
+          </p>
+          <p className="tn-fine">
+            <span className="tn-pill tn-pill-flag">พอร์ตตัวอย่าง</span> {SAMPLE_NOTE}{" "}
+            <button type="button" className="tn-linkbtn" onClick={() => setPortfolio(null)}>
+              ลบพอร์ตนี้ออกจากเครื่อง
+            </button>
+          </p>
+        </section>
+      ) : null}
       {shared.length ? (
         <section className="tn-panel tn-ov-shared" aria-label="เหตุผลที่หุ้นหลายตัวของคุณพึ่งร่วมกัน">
           <h2>เหตุผลที่หุ้นหลายตัวของคุณพึ่งร่วมกัน</h2>

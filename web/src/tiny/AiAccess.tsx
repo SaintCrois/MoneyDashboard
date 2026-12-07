@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { type AiAsk } from "../tinyApi";
-import { useAiKey } from "./aiKey";
+import { looksLikeKey, saveAiKey, useAiKey } from "./aiKey";
 
 /**
  * Asking for an AI reading. The model is never called by itself: the person presses this.
@@ -26,6 +26,30 @@ export function AiAccess({
   const ownKey = useAiKey();
   const [code, setCode] = useState("");
   const [state, setState] = useState<{ status: "idle" | "sending" } | { status: "problem"; text: string }>({ status: "idle" });
+  /** The field for a key of the visitor's own, opened in place so nobody has to find the settings page. */
+  const [adding, setAdding] = useState(false);
+  const [typedKey, setTypedKey] = useState("");
+
+  function keepKey() {
+    if (!looksLikeKey(typedKey)) {
+      setState({ status: "problem", text: "คีย์นี้รูปแบบไม่ถูก คีย์มีแต่ตัวอักษรอังกฤษ ตัวเลข ขีดกลาง และขีดล่าง ยาว 20 ตัวขึ้นไป" });
+      return;
+    }
+    setState(saveAiKey(typedKey) ? { status: "idle" } : { status: "problem", text: "เบราว์เซอร์นี้ไม่ยอมให้เก็บคีย์" });
+    setTypedKey("");
+    setAdding(false);
+  }
+  const keyField = adding ? (
+    <span className="tn-row tn-access-key">
+      <label className="tn-field tn-field-grow">
+        <span>คีย์ AI ของคุณ (Google Gemini) เก็บในเบราว์เซอร์นี้เท่านั้น</span>
+        <input type="password" value={typedKey} maxLength={200} autoComplete="off" spellCheck={false} onChange={(e) => setTypedKey(e.target.value)} />
+      </label>
+      <button type="button" className="tn-btn tn-btn-ghost" disabled={!typedKey.trim()} onClick={keepKey}>
+        เก็บคีย์
+      </button>
+    </span>
+  ) : null;
   const askCode = !ownKey && needsCode;
   const ready = ownKey ? true : serverReady && (!needsCode || code.trim().length > 0);
 
@@ -44,9 +68,21 @@ export function AiAccess({
 
   if (!ownKey && !serverReady) {
     return (
-      <p className="tn-fine tn-access-note">
-        เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI ใส่คีย์ AI ของคุณเองได้ที่ <a href="#/settings">หน้าตั้งค่า</a>
-      </p>
+      <div className="tn-row tn-access">
+        <p className="tn-fine tn-access-note">
+          เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI{" "}
+          <button type="button" className="tn-linkbtn" aria-expanded={adding} onClick={() => setAdding((open) => !open)}>
+            ใส่คีย์ AI ของคุณเองตรงนี้
+          </button>{" "}
+          หรือที่ <a href="#/settings">หน้าตั้งค่า</a>
+        </p>
+        {keyField}
+        {state.status === "problem" ? (
+          <p className="tn-fine" role="alert">
+            {state.text}
+          </p>
+        ) : null}
+      </div>
     );
   }
 
@@ -66,10 +102,15 @@ export function AiAccess({
           "ใช้คีย์ AI ของคุณเองที่เก็บในเบราว์เซอร์นี้"
         ) : (
           <>
-            หรือใช้คีย์ AI ของคุณเอง ตั้งได้ที่ <a href="#/settings">หน้าตั้งค่า</a>
+            หรือ{" "}
+            <button type="button" className="tn-linkbtn" aria-expanded={adding} onClick={() => setAdding((open) => !open)}>
+              ใส่คีย์ AI ของคุณเองตรงนี้
+            </button>{" "}
+            (ลบได้ที่ <a href="#/settings">หน้าตั้งค่า</a>)
           </>
         )}
       </p>
+      {keyField}
       {state.status === "problem" ? (
         <p className="tn-fine" role="alert">
           {state.text}

@@ -2389,3 +2389,73 @@
 .tn-table-text td.tn-nowrap {
   white-space: nowrap;
 }
+
+/* ---------- The portfolio the user sent as a picture ---------- */
+/* The "picture": a plain table with a caption, not a copy of any broker's screen. */
+.tn-shot {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: var(--space-sm);
+  max-width: 16rem;
+  border-radius: var(--radius-tile);
+  background: var(--color-surface);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  font-size: var(--text-xs);
+}
+.tn-shot figcaption {
+  color: var(--color-muted);
+}
+.tn-shot table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.tn-shot th {
+  text-align: start;
+  font-weight: 600;
+}
+.tn-shot td {
+  text-align: end;
+}
+.tn-shot th,
+.tn-shot td {
+  padding: var(--space-3xs) 0;
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+.tn-port {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.tn-port li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3xs) var(--space-sm);
+  align-items: baseline;
+}
+.tn-port-name {
+  font-weight: 600;
+}
+.tn-port-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.tn-port .tn-fine {
+  grid-column: 1 / -1;
+}
+.tn-bubble-port {
+  min-width: min(18rem, 100%);
+}
+/* A stock that is in the portfolio the user sent. */
+.tn-chip[data-held] {
+  border-color: var(--color-ink);
+  border-width: 2px;
+}
+.tn-access-key {
+  flex-basis: 100%;
+}

@@ -9,9 +9,10 @@ import { GuideBar } from "../tiny/GuideBar";
 import { Overview } from "../tiny/Overview";
 import { NewsCollector } from "../tiny/NewsCollector";
 import { SourcePicker } from "../tiny/SourcePicker";
-import { type Behind, type Call, type CardPart, EMPTY_BEHIND, FULL_CHECK_KEY, type FullCheck, OUTLETS_KEY, SHOW_PART_EVENT, type LastCheck, SIMULATED_NOTE } from "../tiny/model";
+import { type Behind, type Call, type CardPart, EMPTY_BEHIND, FULL_CHECK_KEY, type FullCheck, OUTLETS_KEY, type Portfolio, PORTFOLIO_KEY, SHOW_PART_EVENT, type LastCheck, SIMULATED_NOTE } from "../tiny/model";
 import { Countable, LineAndWeb, ResponsibleChecks } from "../tiny/Responsible";
-import { ConflictGuards, HandoffSample, RevenueLines, TrinityGains, WhyTheyBought } from "../tiny/TrinityView";
+import { ConflictGuards, CustomerPortfolio, HandoffSample, RevenueLines, TrinityGains, WhyTheyBought } from "../tiny/TrinityView";
+import { weightOf } from "../tiny/insight";
 
 /**
  * Tiny's pages: the chat, the full view of one check, the dashboard of what was recorded,
@@ -119,6 +120,7 @@ export function TinyNotesPage() {
 export function TinyCheckPage() {
   const [full, setFull] = useStored<FullCheck | null>(FULL_CHECK_KEY, null);
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
+  const [portfolio] = useStored<Portfolio | null>(PORTFOLIO_KEY, null);
   const [problem, setProblem] = useState("");
   const usable = !!full && isNote(full.note) && !!full.result?.reasons && !!full.result?.evidence;
 
@@ -146,7 +148,7 @@ export function TinyCheckPage() {
       {usable && full ? (
         <>
           <div className="tn-note">
-            <CheckCard note={full.note} result={full.result} onAskAi={askAi} variant="full" />
+            <CheckCard note={full.note} result={full.result} onAskAi={askAi} variant="full" weight={weightOf(portfolio, full.note.ticker)} />
           </div>
           <p className="tn-fine">
             ผลนี้เป็นของการเช็ก ณ {thaiDate(full.result.period.end)}{" "}
@@ -185,6 +187,11 @@ export function TinyTrinityPage() {
       <section className="tn-panel">
         <h2>ลูกค้าซื้อเพราะอะไร</h2>
         <WhyTheyBought />
+      </section>
+
+      <section className="tn-panel">
+        <h2>พอร์ตของลูกค้า</h2>
+        <CustomerPortfolio />
       </section>
 
       <section className="tn-panel">
