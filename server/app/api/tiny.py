@@ -24,7 +24,7 @@ from app.services.keyword_insight import rank_news
 from app.services.news_import import RowProblem, import_rows, parse_csv
 from app.services.news_service import ingest_articles
 from app.services.news_sources import get_configured_sources
-from app.services import tiny_access
+from app.services import fundamentals, tiny_access
 from app.services.tiny_ai import MAX_ARTICLES, OWN_KEY_MODEL, gemini_from_env, gemini_with_key
 from app.services.tiny_post import MAX_POST
 from app.services.tiny_reader import match_for_user, post_for_user, read_for_check, stored_totals, usage_today
@@ -411,6 +411,9 @@ def check(body: ThesisCheckRequest, request: Request, db: Session = Depends(get_
                               alerts=body.alerts.model_dump() if body.alerts else None)
     except PriceDataUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    # What the company announced about its own results in the period. Code and a table of
+    # announced figures; it is never sent to the model.
+    result["fundamentals"] = fundamentals.summary(company["ticker"], body.bought_on, as_of)
 
     # The model reads only the news that the keyword matcher tied to this company, and only
     # their text. Prices and every computed figure stay with the code above. Whether a call

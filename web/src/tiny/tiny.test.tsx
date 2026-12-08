@@ -74,6 +74,20 @@ function result(locked: boolean): CheckResult {
       : { connected: true, state: "called", model: "stand-in", read: { articles: 1, reasons: 1 },
           overview: [{ reason_id: "business:tourism", lean: "contradicts", lean_label: "ข่าวโดยรวมขัดกับเหตุผล", summary: "ข่าวรายงานว่าผู้โดยสารลดลง", view: "การเดินทางยังไม่ฟื้นตามที่จดไว้ แต่มีข่าวชิ้นเดียว", based_on: 1 }],
           items: [{ article_id: 1, reason_id: "business:tourism", relation: "contradicts", relation_label: "ข่าวนี้ขัดกับเหตุผล", why: "ข่าวบอกว่าผู้โดยสารลดลง", title: "AOT passenger numbers fall", source: "Test Post", url: "https://x.example/1", published: "2025-03-14" }] },
+    fundamentals: {
+      available: true,
+      flagged: 1,
+      threshold_pct: 20,
+      note: "ตัวเลขมาจากผลประกอบการที่บริษัทประกาศ",
+      items: [
+        { period: "ไตรมาส 1/69", announced: "2026-04-30", state: "down" as const, state_label: "กำไรลดลงเกิน 20%", text: "กำไรสุทธิ 800 ล้านบาท ลดลง 29% จากงวดเดียวกันปีก่อน",
+          net_profit_mb: 800, change_pct: -29, revenue_mb: null, source: "Test Post", url: "https://x.example/q1" },
+        { period: "ทั้งปี 68", announced: "2026-02-10", state: "same" as const, state_label: "กำไรใกล้เคียงปีก่อน", text: "กำไรสุทธิ 4,000 ล้านบาท เพิ่มขึ้น 2% จากงวดเดียวกันปีก่อน",
+          net_profit_mb: 4000, change_pct: 2, revenue_mb: null, source: "Test Post", url: "javascript:alert(1)" },
+        { period: "9 เดือน ปี 68", announced: "2025-11-01", state: "told" as const, state_label: "ประกาศแล้ว", text: "กำไรสุทธิ 3,000 ล้านบาท",
+          net_profit_mb: 3000, change_pct: null, revenue_mb: null, source: "Test Post", url: "https://x.example/9m" },
+      ],
+    },
     limits: [],
     disclaimer: "ไม่ใช่คำแนะนำ",
   };
@@ -329,6 +343,19 @@ describe("the chat, from picking a stock to the result card", () => {
     expect(calls).toContain("POST /api/tiny/check");
   });
 
+  it("shows the results the company announced in the period, newest first, each with its source", async () => {
+    fakeBackend();
+    const card = await recordAndCheck();
+    const funda = card.querySelector('[data-part="funda"]') as HTMLElement;
+    expect(funda.textContent).toContain("พื้นฐานเปลี่ยน 1 งวด");
+    expect(funda.textContent).toContain("กำไรสุทธิ 800 ล้านบาท ลดลง 29% จากงวดเดียวกันปีก่อน");
+    expect(funda.querySelectorAll("li")).toHaveLength(2);                              // the chat shows the two newest
+    expect(funda.textContent).toContain("อีก 1 งวด ดูได้ในหน้าเต็ม");
+    expect(funda.querySelector('a[href="https://x.example/q1"]')).not.toBeNull();
+    expect([...funda.querySelectorAll("a")].some((a) => (a.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
+    expect(funda.textContent).not.toMatch(/ควรซื้อ|ควรขาย|ควรถือ/);
+  });
+
   it("keeps the chat card small and opens everything else as a web page", async () => {
     fakeBackend();
     const card = await recordAndCheck();
@@ -480,7 +507,8 @@ describe("the chat, from picking a stock to the result card", () => {
     // The card shows the share of the money, never the loss in baht.
     const own = card.querySelector('[data-part="own"]')?.textContent ?? "";
     expect(own).toContain("100% ของเงินในพอร์ต");
-    expect(card.textContent).not.toContain("บาท");
+    // (The only baht on the card are the company's own announced results.)
+    for (const part of ["own", "parts", "signals"]) expect(card.querySelector(`[data-part="${part}"]`)?.textContent ?? "").not.toContain("บาท");
     // The consultant sees the portfolio only after the user agrees, and it is marked as a sample.
     fireEvent.click([...card.querySelectorAll("button")].find((button) => /ขอคุยกับผู้แนะนำ/.test(button.textContent ?? ""))!);
     expect(await screen.findByText(/พอร์ตที่คุณส่งรูปมา กับผลเช็กครั้งนี้/)).toBeTruthy();

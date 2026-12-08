@@ -192,7 +192,31 @@ export interface TraceStep {
   output: string | { reason: string; how: string; result: string }[];
 }
 
+/** One set of results a company announced: the figures as reported, and where they were read. */
+export interface AnnouncedResult {
+  period: string;
+  announced: string;
+  state: "down" | "loss" | "up" | "same" | "told";
+  state_label: string;
+  text: string;
+  net_profit_mb: number | null;
+  change_pct: number | null;
+  revenue_mb: number | null;
+  source: string;
+  url: string;
+}
+/** Results announced while the user held or watched the stock. Code and a table of figures; no model. */
+export interface Fundamentals {
+  available: boolean;
+  items: AnnouncedResult[];
+  /** How many of them show net profit down past the threshold, or a loss. */
+  flagged: number;
+  threshold_pct?: number;
+  note: string;
+}
+
 export interface CheckResult {
+  fundamentals?: Fundamentals;
   ticker: string;
   company: string;
   period: { start: string; end: string };

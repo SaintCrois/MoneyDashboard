@@ -318,6 +318,49 @@ export function TraceList({ trace, aiUsed = true }: { trace: TraceStep[]; aiUsed
 }
 
 /** What the user said themselves when recording, repeated back. These are their words, never advice. */
+/**
+ * What the company announced about its own results in the period. A reason can stop being
+ * true without the price moving first, so Tiny watches this whether or not the user asked.
+ * The chat shows the two newest; the full page shows all of them with their sources.
+ */
+export function AnnouncedResults({ result, full = false }: { result: CheckResult; full?: boolean }) {
+  const told = result.fundamentals;
+  if (!told || (!full && !told.items.length)) return null;
+  const shown = full ? told.items : told.items.slice(0, 2);
+  const tone = (state: string) => (state === "down" || state === "loss" ? "tn-pill-flag" : state === "up" ? "tn-pill-ok" : "tn-pill-quiet");
+  return (
+    <section data-part="funda" className="tn-funda">
+      <h4>งบที่บริษัทประกาศในช่วงนี้ {told.flagged ? <span className="tn-pill tn-pill-flag">พื้นฐานเปลี่ยน {told.flagged} งวด</span> : null}</h4>
+      {told.items.length ? (
+        <ul>
+          {shown.map((item) => (
+            <li key={`${item.period}-${item.announced}`}>
+              <span className="tn-funda-head">
+                <b>{item.period}</b> <span className={`tn-pill ${tone(item.state)}`}>{item.state_label}</span>
+              </span>
+              <span>{item.text}</span>
+              <span className="tn-fine">
+                ประกาศ {thaiDate(item.announced)} ที่มา{" "}
+                {safeUrl(item.url) ? (
+                  <a href={safeUrl(item.url) as string} target="_blank" rel="noreferrer noopener">
+                    {item.source}
+                  </a>
+                ) : (
+                  item.source
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="tn-fine">{told.available ? "ไม่มีงบที่ประกาศในช่วงนี้" : told.note}</p>
+      )}
+      {!full && told.items.length > shown.length ? <p className="tn-fine">อีก {told.items.length - shown.length} งวด ดูได้ในหน้าเต็ม</p> : null}
+      {full && told.available ? <p className="tn-fine">{told.note} ไทนี่เฝ้าเรื่องนี้ให้เอง โดยไม่ใช้ AI</p> : null}
+    </section>
+  );
+}
+
 export function OwnWords({ note, weight = null }: { note: Note; weight?: number | null }) {
   const plan = planText(note.plan);
   const wrongIf = (note.alerts?.typed ?? "").trim();
@@ -459,6 +502,8 @@ export function CheckCard({
         <AiBrief result={result} full={full} />
         <AiLine result={result} onAskAi={onAskAi} compact={!full} />
       </section>
+
+      <AnnouncedResults result={result} full={full} />
 
       <OwnWords note={note} weight={weight} />
 
