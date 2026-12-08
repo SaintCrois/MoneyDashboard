@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.tiny_ai_record import TinyAiReading, TinyAiUsage
 from app.services.tiny_ai import FAILED_NOTES, MAX_ARTICLES, Model, match_reason, read_news
+from app.services.tiny_post import split_by_model, split_by_rule
 from app.team_mode import BANGKOK, thai_today
 
 DAILY_ENV = "GEMINI_MAX_CALLS_PER_DAY"
@@ -129,6 +130,32 @@ def match_for_user(db: Session, model: Optional[Model], text: str, options: list
     if problems:
         answer["error"] = FAILED_NOTES.get(problems[0], FAILED_NOTES["other"])
     return answer
+
+
+def post_for_user(db: Session, model: Optional[Model], text: str, options: list, may_call: bool,
+                  own_key: bool = False) -> dict:
+    """A social post sorted into what can be checked, opinion and forecast.
+
+    The sorting by rule always comes back. The model's sorting replaces it only when the person
+    asked for it and may have it, under the same access and allowance rules as every other call.
+    """
+    by_rule = split_by_rule(text, options)
+    if model is None:
+        return {**by_rule, "ai": {"connected": False, "state": "off"}}
+    if not may_call:
+        return {**by_rule, "ai": {"connected": True, "state": "locked"}}
+    if not own_key and not take_daily_slot(db):
+        return {**by_rule, "ai": {"connected": True, "state": "limit", "note": USED_UP_NOTE}}
+    problems: list = []
+    by_model = split_by_model(text, options, model, problems)
+    if by_model is None:
+        why = problems[0] if problems else "other"
+        note = FAILED_NOTES.get(why, FAILED_NOTES["other"]).replace("ผลในการ์ดนี้จึงมาจากโค้ดอย่างเดียว", "ผลนี้จึงแยกด้วยกฎคำอย่างเดียว")
+        return {**by_rule, "ai": {"connected": True, "state": "failed", "note": note}}
+    usage = by_model.pop("usage", {})
+    if not own_key:
+        add_tokens(db, usage)
+    return {**by_model, "ai": {"connected": True, "state": "called", "model": by_model.pop("model"), "dropped": by_model.pop("dropped")}}
 
 
 def stored_totals(db: Session) -> dict:

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, ImageUp, Plus, RotateCcw, Sparkles } from "lucide-react";
 import { Mascot } from "../Mascot";
 import { useStored } from "../hooks";
-import { checkProblem, forStage, stageWords, thaiDate, tinyApi, type AiAsk, type AiSession, type CheckResult, type Demo, type DemoStock, type IdeaFrom, type Note, type NoteAlerts, type NotedReason, type NotePlan, type ReasonOption, type Stage } from "../tinyApi";
+import { checkProblem, forStage, stageWords, thaiDate, tinyApi, type AiAsk, type AiSession, type CheckResult, type Demo, type DemoStock, type IdeaFrom, type Note, type NoteAlerts, type NotedReason, type NotePlan, type PostSplit, type ReasonOption, type Stage } from "../tinyApi";
 import { AiAccess } from "./AiAccess";
 import { CheckCard, DataPill, HandoffPreview } from "./CheckCard";
 import { moneyWithReasons, portfolioRows, readNotes, weightOf } from "./insight";
 import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, FULL_CHECK_KEY, type Holding, IDEA_LABEL, IDEA_SOURCES, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, PLAN_CHOICES, planText, type Portfolio, PORTFOLIO_KEY, SAMPLE_AMOUNTS, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
 import { Phrases } from "./Phrases";
 import { PortfolioList, PortfolioShot, SAMPLE_NOTE } from "./Portfolio";
+import { PostBreakdown, samplePost, touchedOptions } from "./PostSplit";
 
 /**
  * The chat with Tiny: a fixed script that records a purchase (or a stock being watched) and
@@ -75,6 +76,11 @@ export function Chat({
   const [typed, setTyped] = useState("");
   /** Options the model said are close to what the user typed. The user still decides. */
   const [suggested, setSuggested] = useState<string[]>([]);
+  /** The post the user pasted when the idea came from social media, and how it was sorted. */
+  const [postText, setPostText] = useState("");
+  const [postSplit, setPostSplit] = useState<PostSplit | null>(null);
+  const [postBusy, setPostBusy] = useState(false);
+  const [postProblem, setPostProblem] = useState("");
   const [matchOpen, setMatchOpen] = useState(false);
   // The levels are typed, so they are kept as text; the numbers below are null while a field is not usable.
   const [dropText, setDropText] = useState("");
@@ -119,7 +125,7 @@ export function Chat({
     const thread = threadRef.current;
     if (!thread || msgs.length <= OPENING.length) return;
     const latest = msgs[msgs.length - 1];
-    const wide = latest.kind === "card" || latest.kind === "handoff";
+    const wide = latest.kind === "card" || latest.kind === "handoff" || latest.kind === "post";
     const top = wide && lastRef.current ? lastRef.current.offsetTop - 8 : thread.scrollHeight;
     thread.scrollTo({ top, behavior: "smooth" });
   }, [msgs.length, step]);
@@ -233,17 +239,82 @@ export function Chat({
     if (from === "other" && !typedSource) return;
     setIdeaFrom(from);
     setIdeaTyped(from === "other" ? typedSource : "");
-    const fromOthers = from !== "self";
-    push(
-      { from: "me", kind: "text", text: from === "other" ? typedSource : IDEA_LABEL[from] },
-      {
+    const mine: Without<Msg, "id" | "at"> = { from: "me", kind: "text", text: from === "other" ? typedSource : IDEA_LABEL[from] };
+    if (from === "social") {
+      // An idea from a post: Tiny offers to take the post apart before asking for the user's own reasons.
+      setPostText("");
+      setPostSplit(null);
+      setPostProblem("");
+      push(mine, {
         from: "tiny",
         kind: "text",
-        text: stage === "watching" ? "สนใจเพราะอะไร เลือกได้หลายข้อ" : "ซื้อเพราะอะไร เลือกได้หลายข้อ",
-        sub: fromOthers
-          ? "เลือกเหตุผลที่คุณเชื่อเอง ไม่ใช่แค่ที่เขาบอกมา ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เองก็ได้"
-          : "ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เหตุผลของตัวเองก็ได้",
-      },
+        text: "วางข้อความของโพสต์นั้นได้ไหม ไทนี่จะแยกให้ดูว่าส่วนไหนตรวจกับข้อมูลได้ ส่วนไหนเป็นความเห็นหรือคำทำนาย",
+        sub: "ไทนี่ไม่ตัดสินว่าโพสต์จริงหรือไม่จริง จะข้ามขั้นนี้ก็ได้",
+      });
+      setStep("post");
+      return;
+    }
+    push(mine, askReasons(from !== "self"));
+    setStep("reasons");
+  }
+
+  /** Tiny's question for the user's own reasons. */
+  function askReasons(fromOthers: boolean): Without<Msg, "id" | "at"> {
+    return {
+      from: "tiny",
+      kind: "text",
+      text: stage === "watching" ? "สนใจเพราะอะไร เลือกได้หลายข้อ" : "ซื้อเพราะอะไร เลือกได้หลายข้อ",
+      sub: fromOthers
+        ? "เลือกเหตุผลที่คุณเชื่อเอง ไม่ใช่แค่ที่เขาบอกมา ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เองก็ได้"
+        : "ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เหตุผลของตัวเองก็ได้",
+    };
+  }
+
+  /**
+   * Sort the pasted post. Without `ask` the server sorts it by rule and no model is used.
+   * With `ask` (the team's code or the user's own key) a model sorts it again in finer pieces.
+   */
+  function sortPost(ask?: AiAsk): Promise<void> {
+    const text = postText.trim().slice(0, 2000);
+    if (!stock || text.length < 20) return Promise.resolve();
+    setPostBusy(true);
+    setPostProblem("");
+    return timed(
+      ask ? "POST /api/tiny/post ขอให้ AI แยกโพสต์" : "POST /api/tiny/post แยกโพสต์ด้วยกฎคำ",
+      () => tinyApi.sortPost(stock.ticker, text, ask),
+      (data) => `แยกได้ ${data.claims.length} ส่วน ตรวจกับข้อมูลได้ ${data.counts.fact} ส่วน`,
+    )
+      .then((data) => {
+        if (ask && data.by !== "ai") {
+          if (data.ai.state === "locked") throw new Error("ต้องใส่รหัสของทีม หรือใช้คีย์ AI ของคุณเอง");
+          if (!data.ai.connected) throw new Error("เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI");
+          throw new Error(data.ai.note ?? "AI แยกโพสต์ไม่สำเร็จ ผลที่เห็นแยกด้วยกฎคำ");
+        }
+        const first = postSplit === null;
+        setPostSplit(data);
+        const shown = text.replace(/\s+/g, " ");
+        push(
+          ...(first ? [{ from: "me", kind: "text", text: shown.length > 300 ? `${shown.slice(0, 300)}…` : shown } as Without<Msg, "id" | "at">] : []),
+          { from: "tiny", kind: "post", split: data },
+        );
+      })
+      .catch((error: unknown) => {
+        if (ask) throw error;                     // the AI button shows its own problem
+        setPostProblem("แยกโพสต์ไม่สำเร็จ ลองใหม่อีกครั้ง หรือข้ามขั้นนี้");
+      })
+      .finally(() => setPostBusy(false));
+  }
+
+  /** Leave the post step. The reasons the post touches are marked, and the user still chooses. */
+  function afterPost() {
+    const touched = postSplit ? touchedOptions(postSplit) : [];
+    setSuggested(touched);
+    const ask = askReasons(true);
+    push(
+      ...(postSplit ? [] : [{ from: "me", kind: "text", text: "ข้าม" } as Without<Msg, "id" | "at">]),
+      touched.length && ask.kind === "text"
+        ? { ...ask, sub: "ข้อที่มีขอบสีคือเรื่องที่โพสต์พูดถึง เลือกเฉพาะข้อที่คุณเชื่อเอง ไม่ใช่แค่ที่โพสต์บอก จะพิมพ์เองก็ได้" }
+        : ask,
     );
     setStep("reasons");
   }
@@ -495,6 +566,9 @@ export function Chat({
     setPending(null);
     setIdeaFrom(null);
     setIdeaTyped("");
+    setPostText("");
+    setPostSplit(null);
+    setPostProblem("");
     setDraft(null);
     setStage("holding");
     setPicked([]);
@@ -608,6 +682,59 @@ export function Chat({
             <Phrases text={`ใส่ ${thaiDate(stock.window.start)} ไว้ให้ก่อน เพราะเป็นจุดเริ่มของช่วงที่ ${stock.ticker} ลงแรงที่สุดในข้อมูล จะเปลี่ยนเป็นวันอื่นก็ได้`} />
           </p>
         </div>
+      </div>
+    );
+  } else if (step === "post") {
+    controls = postSplit ? (
+      <div className="tn-stack">
+        {postSplit.by === "rule" ? (
+          <AiAccess
+            needsCode={session.code_required}
+            serverReady={session.ai_connected}
+            onAsk={(ask) => sortPost(ask)}
+            label="ให้ AI แยกให้ละเอียดขึ้น"
+            busyLabel="AI กำลังอ่านโพสต์"
+          />
+        ) : null}
+        <div className="tn-row">
+          <button type="button" className="tn-btn tn-btn-primary" onClick={afterPost}>
+            ไปเลือกเหตุผลของคุณ
+            <ArrowRight aria-hidden size={16} />
+          </button>
+        </div>
+      </div>
+    ) : (
+      <div className="tn-stack">
+        <label className="tn-field">
+          <span>ข้อความของโพสต์</span>
+          <textarea
+            className="tn-textarea"
+            value={postText}
+            rows={3}
+            maxLength={2000}
+            placeholder="วางข้อความจากโพสต์หรือคำบรรยายคลิป"
+            onChange={(event) => setPostText(event.target.value)}
+          />
+        </label>
+        <div className="tn-row">
+          <button type="button" className="tn-btn tn-btn-primary" disabled={postBusy || postText.trim().length < 20} onClick={() => void sortPost()}>
+            {postBusy ? "กำลังแยก" : "แยกโพสต์นี้"}
+          </button>
+          <button type="button" className="tn-btn tn-btn-ghost" onClick={() => stock && setPostText(samplePost(stock.ticker))}>
+            ใช้โพสต์ตัวอย่าง
+          </button>
+          <button type="button" className="tn-btn tn-btn-ghost" onClick={afterPost}>
+            ข้าม
+          </button>
+        </div>
+        {postProblem ? (
+          <p className="tn-fine" role="alert">
+            {postProblem}
+          </p>
+        ) : null}
+        <p className="tn-hint">
+          <Phrases text="ขั้นนี้แยกด้วยกฎคำ ยังไม่ใช้ AI ข้อความไม่ถูกเก็บ โพสต์ตัวอย่างเป็นข้อความที่ทีมแต่งขึ้น ไม่ใช่โพสต์จริง" />
+        </p>
       </div>
     );
   } else if (step === "idea") {
@@ -950,6 +1077,13 @@ export function Chat({
                   </span>
                 </div>
                 {time}
+              </div>
+            );
+          }
+          if (msg.kind === "post") {
+            return (
+              <div key={msg.id} ref={ref} className="tn-msg tn-msg-wide">
+                <PostBreakdown split={msg.split} options={options ?? []} />
               </div>
             );
           }

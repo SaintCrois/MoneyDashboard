@@ -121,6 +121,29 @@ function fakeBackend() {
       return asked.ai_code === "the-test-code" ? reply(result(false)) : reply({ detail: "รหัสไม่ถูกต้อง" }, 401);
     }
     if (url === "/api/tiny/match") return reply({ connected: true, options: [REASONS[1]] });
+    if (url === "/api/tiny/post") {
+      const asked = JSON.parse(String(init?.body)) as { text: string; ai_key?: string; ai_code?: string };
+      const withAi = !!asked.ai_key || asked.ai_code === "the-test-code";
+      const lines = asked.text.split("\n").filter(Boolean);
+      const claims = withAi
+        ? [
+            { quote: "ปันผลสม่ำเสมอทุกปี", kind: "fact", option_id: "dividend" },
+            { quote: "ปีหน้ากำไรน่าจะโตอีกเยอะ", kind: "forecast", option_id: "" },
+          ]
+        : lines.map((quote, index) => ({ quote, kind: index === 1 ? "fact" : "opinion", option_id: index === 1 ? "dividend" : "" }));
+      const counts = { fact: 0, opinion: 0, forecast: 0, unsorted: 0 } as Record<string, number>;
+      for (const claim of claims) counts[claim.kind] += 1;
+      return reply({
+        ticker: "AOT",
+        by: withAi ? "ai" : "rule",
+        claims,
+        counts,
+        missing: [{ id: REASONS[0].id, text: REASONS[0].text }],
+        kinds: { fact: "ข้อเท็จจริงที่ตรวจกับข้อมูลได้", opinion: "ความเห็นหรือคำชวน", forecast: "คำทำนาย", unsorted: "ยังไม่ได้จัดกลุ่ม" },
+        ai: withAi ? { connected: true, state: "called", model: "stand-in", dropped: 1 } : { connected: true, state: "locked" },
+        note: "ไทนี่ไม่ได้ตัดสินว่าโพสต์นี้จริงหรือไม่จริง",
+      });
+    }
     if (url === "/api/tiny/session") {
       return reply({ ai_connected: true, code_required: true, can_ask: true, own_key: { allowed: true, provider: "Google Gemini", model: "stand-in" } });
     }
@@ -233,6 +256,7 @@ describe("the chat, from picking a stock to the result card", () => {
     if (options.stage) fireEvent.click(await screen.findByRole("button", { name: "ยังไม่ซื้อ กำลังดูอยู่" }));
     fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
     fireEvent.click(await screen.findByRole("button", { name: "คลิปหรือโพสต์ในโซเชียล" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ข้าม" }));          // the post step is optional
     fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
     fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
   }
@@ -480,6 +504,41 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(screen.getByRole("button", { name: "ให้ AI อ่านข่าว" }));
     await waitFor(() => expect(screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })).toHaveLength(2));
     expect(sent.filter((call) => call.url === "/api/tiny/check").pop()!.body.ai_key).toBe(OWN_KEY);
+  });
+
+  it("takes a pasted post apart by rule first, by AI only when asked, and never calls it true or false", async () => {
+    fakeBackend();
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "คลิปหรือโพสต์ในโซเชียล" }));
+    const sort = await screen.findByRole("button", { name: "แยกโพสต์นี้" });
+    expect((sort as HTMLButtonElement).disabled).toBe(true);                        // nothing to sort yet
+    fireEvent.click(screen.getByRole("button", { name: "ใช้โพสต์ตัวอย่าง" }));
+    fireEvent.click(sort);
+    const byRule = await screen.findByRole("region", { name: "โพสต์ที่แยกแล้ว" });
+    expect(byRule.textContent).toContain("แยกด้วยกฎคำ ไม่ได้ใช้ AI");
+    expect(byRule.textContent).toContain("จริงหรือไม่จริง");
+    expect(byRule.textContent).toContain("เรื่องที่โพสต์ไม่ได้พูดถึง");
+    const first = sent.filter((call) => call.url === "/api/tiny/post");
+    expect(first).toHaveLength(1);
+    expect(first[0].body.ai_code).toBeUndefined();                                    // the first sorting asks for no AI
+    expect(first[0].body.ai_key).toBeUndefined();
+
+    // Asking for AI takes the code (or an own key) and shows a second, finer sorting.
+    fireEvent.change(screen.getByLabelText("รหัสของทีม"), { target: { value: "the-test-code" } });
+    fireEvent.click(screen.getByRole("button", { name: "ให้ AI แยกให้ละเอียดขึ้น" }));
+    await waitFor(() => expect(screen.getAllByRole("region", { name: "โพสต์ที่แยกแล้ว" })).toHaveLength(2));
+    const byAi = screen.getAllByRole("region", { name: "โพสต์ที่แยกแล้ว" })[1];
+    expect(byAi.textContent).toContain("AI แยกให้");
+    expect(byAi.textContent).toContain("ตัดออก 1 ข้อความ");
+    expect(sent.filter((call) => call.url === "/api/tiny/post").pop()!.body.ai_code).toBe("the-test-code");
+
+    // The reason the post touches is marked, not chosen: the user still picks.
+    fireEvent.click(screen.getByRole("button", { name: /ไปเลือกเหตุผลของคุณ/ }));
+    const touched = await screen.findByRole("button", { name: "ปันผลน่าสนใจ" });
+    expect(touched.getAttribute("data-suggested")).toBe("true");
+    expect(touched.getAttribute("aria-pressed")).not.toBe("true");
   });
 
   it("offers the checkable reasons close to what the user typed, and leaves the choice to the user", async () => {

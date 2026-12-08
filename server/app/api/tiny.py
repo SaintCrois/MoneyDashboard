@@ -26,7 +26,8 @@ from app.services.news_service import ingest_articles
 from app.services.news_sources import get_configured_sources
 from app.services import tiny_access
 from app.services.tiny_ai import MAX_ARTICLES, OWN_KEY_MODEL, gemini_from_env, gemini_with_key
-from app.services.tiny_reader import match_for_user, read_for_check, stored_totals, usage_today
+from app.services.tiny_post import MAX_POST
+from app.services.tiny_reader import match_for_user, post_for_user, read_for_check, stored_totals, usage_today
 from app.services.tiny_service import PriceDataUnavailable, apply_ai, check_thesis, reason_options, reword_for_watching
 from app.services.tiny_sources import (FeedProblem, add_custom, check_address, custom_sources, editable, preview,
                                        remove_custom, site_of)
@@ -524,3 +525,24 @@ def match_typed_reason(body: TypedReason, request: Request, db: Session = Depend
     model, may_call, own_key = _model_for(body.ai_key, body.ai_code, request)
     options = reason_options(_company(db, body.ticker))
     return match_for_user(db, model, body.text, options, may_call, own_key=own_key)
+
+
+class SocialPost(BaseModel):
+    ticker: str = Field(..., min_length=1, max_length=20)
+    text: str = Field(..., min_length=1, max_length=MAX_POST)
+    ai_code: Optional[str] = Field(default=None, max_length=200)
+    ai_key: Optional[OwnKey] = None
+
+
+@router.post("/tiny/post")
+def sort_social_post(body: SocialPost, request: Request, db: Session = Depends(get_db)):
+    """A post the user pasted, sorted into what can be checked, opinion and forecast. Nothing is stored.
+
+    Tiny does not say whether the post is true. Without a code or a key the sorting is by rule only.
+    """
+    model, may_call, own_key = _model_for(body.ai_key, body.ai_code, request)
+    company = _company(db, body.ticker)
+    options = reason_options(company)
+    answer = post_for_user(db, model, body.text, options, may_call, own_key=own_key)
+    return {"ticker": company["ticker"], **answer,
+            "note": "ไทนี่ไม่ได้ตัดสินว่าโพสต์นี้จริงหรือไม่จริง แค่แยกให้เห็นว่าส่วนไหนตรวจกับข้อมูลได้ ทุกข้อความยกมาจากโพสต์ตรงตัว"}

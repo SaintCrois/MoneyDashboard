@@ -32,7 +32,7 @@ export const GUIDE = [
 
 export function guideIndex(step: Step): number {
   if (step === "stock" || step === "port" || step === "bought") return 0;
-  if (step === "idea" || step === "reasons") return 1;
+  if (step === "idea" || step === "post" || step === "reasons") return 1;
   if (step === "rule" || step === "plan") return 2;
   if (step === "saved" || step === "checking") return 3;
   return 4;

@@ -1,4 +1,4 @@
-import { type CheckResult, type IdeaFrom, type Note, type NotedReason, type NotePlan, type TraceStep } from "../tinyApi";
+import { type CheckResult, type IdeaFrom, type Note, type NotedReason, type NotePlan, type PostSplit, type TraceStep } from "../tinyApi";
 
 /** Shared constants and shapes for Tiny's chat and its behind-the-scenes view. */
 
@@ -50,7 +50,7 @@ export interface Portfolio {
 /** Round amounts for the sample portfolio, largest first. Made up; they come from no data file. */
 export const SAMPLE_AMOUNTS = [40000, 30000, 20000, 10000];
 
-export type Step = "stock" | "port" | "bought" | "idea" | "reasons" | "rule" | "plan" | "saved" | "checking" | "checked";
+export type Step = "stock" | "port" | "bought" | "idea" | "post" | "reasons" | "rule" | "plan" | "saved" | "checking" | "checked";
 
 /** Where the idea came from. One tap; it is the user's own answer, not a reason and not judged. */
 export const IDEA_SOURCES: { key: IdeaFrom; label: string }[] = [
@@ -97,6 +97,7 @@ export type Msg =
   | { id: number; at?: string; from: "tiny" | "me"; kind: "text"; text: string; sub?: string; link?: { href: string; label: string } }
   | { id: number; at?: string; from: "me"; kind: "shot"; items: Holding[] }
   | { id: number; at?: string; from: "tiny"; kind: "port"; items: Holding[] }
+  | { id: number; at?: string; from: "tiny"; kind: "post"; split: PostSplit }
   | { id: number; at?: string; from: "tiny"; kind: "card"; note: Note; result: CheckResult }
   | { id: number; at?: string; from: "tiny"; kind: "consent"; note: Note; result: CheckResult; answered?: "yes" | "no" }
   | { id: number; at?: string; from: "tiny"; kind: "handoff"; note: Note; result: CheckResult };
@@ -162,6 +163,7 @@ export const BEHIND_NOW: Record<Step, string> = {
   port: "รอผู้ใช้ยืนยันพอร์ตที่อ่านได้ ในต้นแบบเป็นพอร์ตตัวอย่าง ไม่มีรูปถูกส่งไปที่ไหน",
   bought: "ระบบไปถามเซิร์ฟเวอร์ว่าหุ้นตัวนี้มีเหตุผลข้อไหนที่เช็กได้ ดูบรรทัดล่างสุด",
   idea: "คำตอบว่าได้ไอเดียมาจากไหนอยู่ในเบราว์เซอร์ของผู้ใช้ ไม่ได้ส่งไปไหน",
+  post: "ข้อความโพสต์ที่วางถูกส่งไปแยกด้วยกฎคำ ไม่ถูกเก็บ และถูกส่งให้ AI เฉพาะเมื่อผู้ใช้กดขอ",
   reasons: "เหตุผลที่เลือกอยู่ในเบราว์เซอร์ของผู้ใช้ ข้อความที่พิมพ์เองถูกส่งให้ AI เฉพาะเมื่อผู้ใช้กดขอให้จับคู่",
   rule: "รอคำตอบว่าอะไรจะทำให้เหตุผลไม่จริง และจะให้กลับมาเมื่อไร",
   plan: "รอแผนของผู้ใช้เอง ครบแล้วจะจดเก็บไว้ในเบราว์เซอร์",

@@ -211,3 +211,70 @@ def test_rewording_leaves_news_and_model_text_alone():
     out = reword_for_watching(result)
     assert out["note"] == "นับจากวันที่เริ่มดู" and out["rows"] == ["ในช่วงที่ดูอยู่"]
     assert out["news"] == result["news"] and out["ai"] == result["ai"]
+
+
+# ---- a social post, sorted ---------------------------------------------------------------------
+
+POST = ("AOT ปันผลปีนี้ 0.79 บาทต่อหุ้น\n"
+        "ผมว่าตัวนี้ของดี ห้ามพลาด\n"
+        "ปีหน้านักท่องเที่ยวจะกลับมาเต็มสนามบิน\n"
+        "#หุ้นเด็ด")
+
+
+def test_a_post_is_sorted_by_rule_without_any_model_call(client, monkeypatch):
+    calls, seen = [], []
+    _own_key_setup(monkeypatch, calls, seen)
+    answer = client.post("/api/tiny/post", json={"ticker": "AOT", "text": POST}).json()
+    assert answer["by"] == "rule" and calls == [] and answer["ai"]["state"] == "off"
+    kinds = {claim["quote"]: claim["kind"] for claim in answer["claims"]}
+    assert kinds == {"AOT ปันผลปีนี้ 0.79 บาทต่อหุ้น": "fact", "ผมว่าตัวนี้ของดี ห้ามพลาด": "opinion",
+                     "ปีหน้านักท่องเที่ยวจะกลับมาเต็มสนามบิน": "forecast"}          # the hashtag line is left out
+    by_quote = {claim["quote"]: claim["option_id"] for claim in answer["claims"]}
+    assert by_quote["AOT ปันผลปีนี้ 0.79 บาทต่อหุ้น"] == "dividend"
+    assert by_quote["ปีหน้านักท่องเที่ยวจะกลับมาเต็มสนามบิน"] == "business:tourism"
+    assert "cheap_pe" in {option["id"] for option in answer["missing"]}             # the post never mentions profit
+    assert "dividend" not in {option["id"] for option in answer["missing"]}
+    assert "จริงหรือไม่จริง" in answer["note"]
+
+
+def test_a_models_sorting_keeps_only_words_that_are_in_the_post(client, db, monkeypatch):
+    from app.api import tiny as api
+    monkeypatch.setenv(access.CODE_ENV, CODE)
+
+    def model(system, user, schema):
+        return ({"claims": [
+            {"quote": "ปันผลปีนี้ 0.79 บาทต่อหุ้น", "kind": "fact", "option_id": "dividend"},
+            {"quote": "ตัวนี้ของดี ห้ามพลาด", "kind": "opinion", "option_id": ""},
+            {"quote": "ควรซื้อ AOT ตอนนี้ ราคาเป้าหมาย 80 บาท", "kind": "fact", "option_id": ""},       # not in the post
+            {"quote": "นักท่องเที่ยวจะกลับมาเต็มสนามบิน", "kind": "sure thing", "option_id": ""},          # not a kind
+            {"quote": "ปีหน้านักท่องเที่ยวจะกลับมาเต็มสนามบิน", "kind": "forecast", "option_id": "made-up-option"},
+        ]}, {"input_tokens": 200, "output_tokens": 60})
+    model.name = "stand-in"
+    monkeypatch.setattr(api, "gemini_from_env", lambda: model)
+    answer = client.post("/api/tiny/post", json={"ticker": "AOT", "text": POST, "ai_code": CODE}).json()
+    assert answer["by"] == "ai" and answer["ai"] == {"connected": True, "state": "called", "model": "stand-in", "dropped": 2}
+    assert [claim["quote"] for claim in answer["claims"]] == [
+        "ปันผลปีนี้ 0.79 บาทต่อหุ้น", "ตัวนี้ของดี ห้ามพลาด", "ปีหน้านักท่องเที่ยวจะกลับมาเต็มสนามบิน"]
+    assert answer["claims"][2]["option_id"] == ""                                  # an option that was not offered is not kept
+    assert "ควรซื้อ" not in str(answer) and "ราคาเป้าหมาย" not in str(answer)
+
+
+def test_a_post_falls_back_to_the_rule_when_the_code_is_missing_or_the_model_fails(client, monkeypatch):
+    from app.api import tiny as api
+    monkeypatch.setenv(access.CODE_ENV, CODE)
+    calls = []
+
+    def broken(system, user, schema):
+        calls.append(user)
+        raise RuntimeError("model is down")
+    broken.name = "stand-in"
+    monkeypatch.setattr(api, "gemini_from_env", lambda: broken)
+    plain = client.post("/api/tiny/post", json={"ticker": "AOT", "text": POST}).json()
+    assert plain["by"] == "rule" and plain["ai"]["state"] == "locked" and calls == []   # did not ask: no call
+    access._wrong.clear()
+    assert client.post("/api/tiny/post", json={"ticker": "AOT", "text": POST, "ai_code": "not-the-code"}).status_code == 401
+    access._wrong.clear()
+    failed = client.post("/api/tiny/post", json={"ticker": "AOT", "text": POST, "ai_code": CODE}).json()
+    assert failed["by"] == "rule" and failed["ai"]["state"] == "failed" and len(calls) == 1
+    assert len(failed["claims"]) == 3
+    assert client.post("/api/tiny/post", json={"ticker": "AOT", "text": "x" * 2001}).status_code == 422

@@ -40,6 +40,25 @@ export interface ReasonOption {
   how_checked: string;
 }
 
+/** One piece of a pasted post: the post's own words, the pile it belongs to, and the checkable reason it touches. */
+export interface PostClaim {
+  quote: string;
+  kind: "fact" | "opinion" | "forecast" | "unsorted";
+  /** "" when the piece touches none of the reasons Tiny can check. */
+  option_id: string;
+}
+/** A pasted post, sorted by rule or by a model. Tiny does not say whether the post is true. */
+export interface PostSplit {
+  ticker: string;
+  by: "rule" | "ai";
+  claims: PostClaim[];
+  counts: Record<PostClaim["kind"], number>;
+  missing: { id: string; text: string }[];
+  kinds: Record<string, string>;
+  ai: { connected: boolean; state: "off" | "locked" | "called" | "limit" | "failed"; note?: string; model?: string; dropped?: number };
+  note: string;
+}
+
 export interface NewsRef {
   id: number;
   title: string;
@@ -458,6 +477,9 @@ export const tinyApi = {
     post("/api/tiny/match", { ticker, text, ...askFields(ask) }).then((r) =>
       json<{ connected: boolean; locked?: boolean; used_up?: boolean; error?: string; options: ReasonOption[] }>(r),
     ),
+  /** A pasted post sorted into what can be checked, opinion and forecast. By rule unless `ask` is given. */
+  sortPost: (ticker: string, text: string, ask?: AiAsk) =>
+    post("/api/tiny/post", { ticker, text, ...(ask ? askFields(ask) : {}) }).then((r) => json<PostSplit>(r)),
   stats: () => fetch("/api/tiny/stats").then((r) => json<AiStats>(r)),
   /** Every recorded purchase side by side. Code only: this never asks for the AI reading. */
   overview: (notes: Pick<Note, "id" | "ticker" | "bought_on" | "reasons" | "threshold" | "alerts" | "stage">[], outlets: string[] | null = null) =>
