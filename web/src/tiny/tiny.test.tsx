@@ -518,6 +518,9 @@ describe("the chat, from picking a stock to the result card", () => {
     expect(handoff).toContain("40,000 บาท");
     expect(handoff).toContain("เหตุผลที่จดไว้: การท่องเที่ยวและการเดินทางกำลังฟื้น");
     expect(handoff).toContain("ยังไม่ได้อ่านรูปจริง");
+    // The consultant sees the announced results that changed, from the same check the customer saw.
+    expect(handoff).toContain("ไตรมาส 1/69: กำไรสุทธิ 800 ล้านบาท ลดลง 29% จากงวดเดียวกันปีก่อน");
+    expect(handoff).not.toContain("ทั้งปี 68:");
   });
 
   it("lets a key be given right where the AI is asked for, without visiting the settings page", async () => {

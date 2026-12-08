@@ -620,6 +620,9 @@ export function HandoffPreview({ note, result, portfolio = [] }: { note: Note; r
   const plan = planText(note.plan);
   const wrongIf = (note.alerts?.typed ?? "").trim();
   const beyond = result.ai?.brief?.not_recorded;
+  // Announced results that changed against the same period a year earlier: a reason can stop
+  // being true before the price moves, and the consultant should see it before calling.
+  const changed = (result.fundamentals?.items ?? []).filter((item) => item.state === "down" || item.state === "loss");
   return (
     <figure className="tn-handoff">
       <figcaption>
@@ -668,6 +671,26 @@ export function HandoffPreview({ note, result, portfolio = [] }: { note: Note; r
             "ยังไม่มีข้อไหนเกิดขึ้น"
           )}
         </dd>
+        {result.fundamentals?.available ? (
+          <>
+            <dt>งบที่บริษัทประกาศ{words.during}</dt>
+            <dd>
+              {changed.length ? (
+                <ul>
+                  {changed.map((item) => (
+                    <li key={`${item.period}-${item.announced}`}>
+                      {item.period}: {item.text} (ประกาศ {thaiDate(item.announced)})
+                    </li>
+                  ))}
+                </ul>
+              ) : result.fundamentals.items.length ? (
+                `ประกาศ ${result.fundamentals.items.length} งวด ไม่มีงวดที่กำไรลดลงเกิน ${result.fundamentals.threshold_pct ?? 20}% หรือขาดทุน`
+              ) : (
+                "ไม่มีงบที่ประกาศในช่วงนี้"
+              )}
+            </dd>
+          </>
+        ) : null}
         {beyond ? (
           <>
             <dt>เรื่องในข่าวที่ไม่อยู่ในเหตุผลของลูกค้า (AI อ่าน)</dt>
