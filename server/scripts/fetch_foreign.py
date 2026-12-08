@@ -71,18 +71,29 @@ def price_rows(symbol: str, data: dict) -> list:
 
 
 def tiingo_rows(symbol: str, data: list) -> list:
-    """Daily closes from Tiingo, adjusted for splits and dividends, in the columns the price service reads."""
-    rows = []
+    """Daily closes from Tiingo, in the columns the price service reads.
+
+    adjClose here is adjusted for splits only, the same as the Thai price file (which does not
+    adjust for cash dividends), so foreign and Thai moves are measured the same way. Tiingo's own
+    adjClose also takes dividends out, which would make a foreign stock look a little better.
+    """
+    items = []
     for item in data if isinstance(data, list) else []:
         day = (item.get("date") or "")[:10]
         try:
-            if date.fromisoformat(day) < SINCE:
-                continue
+            date.fromisoformat(day)
         except ValueError:
             continue
-        rows.append({"symbol": symbol, "date": day, "adjClose": item.get("adjClose") or item.get("close"),
-                     "close": item.get("close"), "totalVolume": item.get("volume") or 0, "marketCap": 0})
-    return rows
+        items.append((day, item))
+    items.sort()
+    rows, later_splits = [], 1.0
+    for day, item in reversed(items):
+        close = item.get("close")
+        if close is not None and day >= SINCE.isoformat():
+            rows.append({"symbol": symbol, "date": day, "adjClose": round(close / later_splits, 6), "close": close,
+                         "totalVolume": item.get("volume") or 0, "marketCap": 0})
+        later_splits *= float(item.get("splitFactor") or 1.0)
+    return list(reversed(rows))
 
 
 def _tiingo(symbol: str, key: str) -> list:

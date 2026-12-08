@@ -101,10 +101,13 @@ def test_the_fetch_script_reads_the_providers_answers():
     ]}
     assert [r["url"] for r in fetch_foreign.news_rows("NVDA", feed)] == ["https://x.example/1"]
     assert fetch_foreign.news_rows("NVDA", feed)[0]["summary"] == ""               # the outlet's own text is not kept
-    tiingo = [{"date": "2024-11-29T00:00:00.000Z", "close": 1, "adjClose": 1, "volume": 5},
-              {"date": "2025-01-02T00:00:00.000Z", "close": 140, "adjClose": 139.5, "volume": 5}]
-    assert fetch_foreign.tiingo_rows("NVDA", tiingo) == [{"symbol": "NVDA", "date": "2025-01-02", "adjClose": 139.5, "close": 140,
-                                                         "totalVolume": 5, "marketCap": 0}]
+    tiingo = [{"date": "2024-11-29T00:00:00.000Z", "close": 1, "adjClose": 1, "volume": 5, "splitFactor": 1},
+              {"date": "2025-01-02T00:00:00.000Z", "close": 200, "adjClose": 99, "volume": 5, "splitFactor": 1},
+              {"date": "2025-01-03T00:00:00.000Z", "close": 100, "adjClose": 99.5, "volume": 5, "splitFactor": 2}]
+    rows = fetch_foreign.tiingo_rows("NVDA", tiingo)
+    assert [r["date"] for r in rows] == ["2025-01-02", "2025-01-03"]                  # nothing before the price data starts
+    assert [r["adjClose"] for r in rows] == [100.0, 100.0]                             # split taken out, dividends left in
+    assert [r["close"] for r in rows] == [200, 100]
 
 
 def test_the_page_says_how_the_foreign_closes_were_collected(foreign_folder):

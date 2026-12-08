@@ -56,7 +56,7 @@ def news_file() -> Optional[str]:
 
 # What the page says about how the foreign closes were collected, by the source the fetch script recorded.
 PRICE_NOTES = {
-    "tiingo": "ราคาของหุ้นต่างประเทศเป็นราคาปิดรายวันที่ปรับการแตกพาร์แล้ว จาก Tiingo ",
+    "tiingo": "ราคาของหุ้นต่างประเทศเป็นราคาปิดรายวันจาก Tiingo ปรับการแตกพาร์แบบเดียวกับหุ้นไทย ",
     "alphavantage": ("ราคาของหุ้นต่างประเทศ 100 วันทำการล่าสุดเป็นรายวัน ก่อนหน้านั้นเป็นราคาปิดรายสัปดาห์ "
                      "เพราะคีย์ฟรีของ Alpha Vantage ให้ราคารายวันแค่ 100 วัน "),
 }
