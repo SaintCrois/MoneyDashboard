@@ -211,6 +211,8 @@ export interface AnnouncedResult {
   net_profit_mb: number | null;
   change_pct: number | null;
   revenue_mb: number | null;
+  /** "ล้านบาท" for Thai companies, "ล้านดอลลาร์" for foreign ones. */
+  unit?: string;
   source: string;
   url: string;
 }

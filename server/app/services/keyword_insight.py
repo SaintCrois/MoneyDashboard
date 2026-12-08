@@ -67,6 +67,23 @@ SCENARIOS = {
         "effect": "ข่าวเรื่องกำลังซื้อหรือค่าแรงกระทบร้านค้าปลีกได้ทั้งยอดขายและต้นทุน ถ้ารายได้ของคนซื้อเพิ่มเร็วกว่าต้นทุนที่สูงขึ้นก็ออกมาดี ถ้าไม่ทันก็ออกมาแย่",
         "check": "ยอดขายสาขาเดิม ต้นทุนค่าแรง และกำลังซื้อของผู้บริโภค",
     },
+    "chips": {
+        "label": "ชิปและ AI",
+        "kind": "mixed",
+        "terms": ("semiconductor", "chip", "chips", "gpu", "data center", "datacenter", "ai", "artificial intelligence",
+                  "export control", "ชิป", "เซมิคอนดักเตอร์", "ศูนย์ข้อมูล", "ปัญญาประดิษฐ์"),
+        "impact": "ผลกระทบผสม (ตัวอย่าง)",
+        "effect": "ถ้าบริษัทใหญ่ลงทุนศูนย์ข้อมูลและ AI มากขึ้น ความต้องการชิปจะเพิ่ม แต่ข้อจำกัดการส่งออกหรือคู่แข่งที่ทำชิปเองอาจลดยอดขายได้",
+        "check": "ยอดขายกลุ่มศูนย์ข้อมูล อัตรากำไร และข้อจำกัดการส่งออก",
+    },
+    "devices": {
+        "label": "มือถือและบริการ",
+        "kind": "mixed",
+        "terms": ("iphone", "smartphone", "app store", "services revenue", "wearables", "mac", "ไอโฟน", "สมาร์ทโฟน"),
+        "impact": "ผลกระทบผสม (ตัวอย่าง)",
+        "effect": "ยอดขายมือถือขึ้นกับรอบการเปลี่ยนเครื่องและกำลังซื้อ ส่วนรายได้บริการมักนิ่งกว่า แต่เจอเรื่องกฎหมายแข่งขันทางการค้าได้",
+        "check": "ยอดขาย iPhone รายได้บริการ และคดีหรือกฎใหม่เรื่อง App Store",
+    },
     "economy": {
         "label": "เศรษฐกิจโดยรวม",
         "kind": "uncertain",
@@ -119,8 +136,12 @@ def company_groups(company):
         groups.add("telecom")
     if ticker == "bdms" or any(x in profile for x in ("health", "medical", "โรงพยาบาล")):
         groups.add("healthcare")
-    if ticker == "cpall" or any(x in profile for x in ("commerce", "consumer", "retail", "ค้าปลีก")):
+    if ticker == "cpall" or (ticker != "aapl" and any(x in profile for x in ("commerce", "consumer", "retail", "ค้าปลีก"))):
         groups.add("retail")
+    if ticker == "nvda" or "semiconductor" in profile:
+        groups.add("chips")
+    if ticker == "aapl":
+        groups.add("devices")
     groups.add("economy")
     return groups
 
@@ -136,6 +157,8 @@ COMPANY_ALIASES = {
     "kbank": ("กสิกรไทย", "kasikornbank"),
     "scb": ("ไทยพาณิชย์", "siam commercial bank"),
     "bdms": ("กรุงเทพดุสิตเวชการ", "bangkok dusit medical"),
+    "nvda": ("nvidia", "เอ็นวิเดีย", "อินวิเดีย"),
+    "aapl": ("apple inc", "แอปเปิล", "แอปเปิ้ล", "apple's", "apple shares", "apple stock"),
 }
 
 

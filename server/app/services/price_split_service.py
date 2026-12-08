@@ -77,6 +77,8 @@ class MoveSplit:
     )
     # Filled only when enough same-sector stocks are in the price file. Then
     # market_return + group_return + company_return == stock_return.
+    # Set for a foreign stock, whose market is a fund that follows its home index.
+    market_label: Optional[str] = None
     sector_code: Optional[str] = None
     sector_name: Optional[str] = None
     peers: tuple = ()
@@ -153,6 +155,24 @@ def _all_prices(path: Optional[str] = None) -> dict:
     return _read_file(resolved, os.path.getmtime(resolved))
 
 
+def _foreign_prices() -> dict:
+    """Prices of the foreign stocks, from a file outside the repository (see app.services.foreign)."""
+    from app.services import foreign
+    found = foreign.prices_file()
+    return _read_file(found, os.path.getmtime(found)) if found else {}
+
+
+def _rows(symbol: str, path: Optional[str] = None) -> list:
+    """Trading rows of one stock: Thai prices first, then the foreign file."""
+    symbol = symbol.strip().upper()
+    return _all_prices(path).get(symbol) or _foreign_prices().get(symbol) or []
+
+
+def _is_foreign(symbol: str, path: Optional[str] = None) -> bool:
+    symbol = symbol.strip().upper()
+    return symbol not in _all_prices(path) and symbol in _foreign_prices()
+
+
 def data_mode(path: Optional[str] = None) -> str:
     """'mock' when the bundled made-up file is in use, otherwise 'real'."""
     return "mock" if os.path.abspath(_resolve_path(path)) == os.path.abspath(DEMO_FILE) else "real"
@@ -160,14 +180,13 @@ def data_mode(path: Optional[str] = None) -> str:
 
 def endpoints(symbol: str, start: date, end: date, path: Optional[str] = None):
     """First trading row on or after start and last on or before end, or None."""
-    rows = _all_prices(path).get(symbol.strip().upper())
+    rows = _rows(symbol, path)
     return _endpoints(rows, start, end) if rows else None
 
 
 def load_prices(symbol: str, start: date, end: date, path: Optional[str] = None) -> list:
     """Trading-day rows for one symbol between two dates, oldest first."""
-    rows = _all_prices(path).get(symbol.strip().upper(), [])
-    return [r for r in rows if start <= r.day <= end]
+    return [r for r in _rows(symbol, path) if start <= r.day <= end]
 
 
 def _first_on_or_after(rows: list, day: date) -> Optional[PriceRow]:
@@ -229,8 +248,13 @@ def worst_window(symbol: str, max_days: int = 90, path: Optional[str] = None) ->
     The demo offers this window as a ready-made example. It is found from whichever
     price file is in use, so it is right for the made-up prices as well as the real ones.
     """
+    symbol = symbol.strip().upper()
+    if _is_foreign(symbol, path):
+        from app.services import foreign
+        found = foreign.prices_file()
+        return _worst_window(found, os.path.getmtime(found), symbol, max_days)
     resolved = _resolve_path(path)
-    return _worst_window(resolved, os.path.getmtime(resolved), symbol.strip().upper(), max_days)
+    return _worst_window(resolved, os.path.getmtime(resolved), symbol, max_days)
 
 
 def price_inventory(path: Optional[str] = None) -> dict:
@@ -303,7 +327,7 @@ def peers_return(symbol: str, start: date, end: date, path: Optional[str] = None
 def split_move(symbol: str, start: date, end: date, path: Optional[str] = None) -> MoveSplit:
     """How much of the stock's move came with the market, and how much is its own."""
     symbol = symbol.strip().upper()
-    rows = _all_prices(path).get(symbol)
+    rows = _rows(symbol, path)
     if not rows:
         raise PriceDataUnavailable(f"No prices for {symbol} in the file.")
     ends = _endpoints(rows, start, end)
@@ -311,6 +335,17 @@ def split_move(symbol: str, start: date, end: date, path: Optional[str] = None) 
         raise PriceDataUnavailable(f"{symbol} has no trading days near {start} and {end}.")
     first, last = ends
     stock_return = last.adj_close / first.adj_close - 1
+    if _is_foreign(symbol, path):
+        # A foreign stock is compared with a fund that follows its home index, never with Thai stocks.
+        from app.services import foreign
+        market_rows = _foreign_prices().get(foreign.MARKET, [])
+        market_ends = _endpoints(market_rows, first.day, last.day) if market_rows else None
+        if market_ends is None:
+            raise PriceDataUnavailable(f"No {foreign.MARKET} prices between {first.day} and {last.day}.")
+        market_return = market_ends[1].adj_close / market_ends[0].adj_close - 1
+        return MoveSplit(symbol=symbol, start=first.day, end=last.day, stock_return=stock_return,
+                         market_return=market_return, own_return=stock_return - market_return,
+                         stocks_in_market_proxy=1, market_method=foreign.MARKET_LABEL, market_label=foreign.MARKET_LABEL)
     market_return, used = market_proxy_return(first.day, last.day, path)
     base = dict(symbol=symbol, start=first.day, end=last.day, stock_return=stock_return,
                 market_return=market_return, own_return=stock_return - market_return,
@@ -354,6 +389,8 @@ def return_series(symbol: str, start: date, end: date, path: Optional[str] = Non
     """
     symbol = symbol.strip().upper()
     split = split_move(symbol, start, end, path)
+    if split.market_label is not None:
+        return _foreign_series(symbol, split, points)
     resolved = _resolve_path(path)
     prices = _by_day(resolved, os.path.getmtime(resolved))
     rows = load_prices(symbol, split.start, split.end, path)
@@ -377,6 +414,26 @@ def return_series(symbol: str, start: date, end: date, path: Optional[str] = Non
     if members:
         peers[-1] = split.peers_return * 100
     return {"days": days, "stock": stock, "market": market, "peers": peers if members else None}
+
+
+def _foreign_series(symbol: str, split: MoveSplit, points: int) -> dict:
+    """The series for a foreign stock: the stock and its home market fund, no sector peers."""
+    from app.services import foreign
+    rows = [r for r in _foreign_prices().get(symbol, []) if split.start <= r.day <= split.end]
+    market = {r.day: r for r in _foreign_prices().get(foreign.MARKET, [])}
+    step = max(1, len(rows) // points)
+    picked = rows[::step]
+    if picked[-1].day != rows[-1].day:
+        picked.append(rows[-1])
+    first, base = rows[0], market.get(rows[0].day)
+    days, stock, moved = [], [], []
+    for row in picked:
+        days.append(row.day.isoformat())
+        stock.append((row.adj_close / first.adj_close - 1) * 100)
+        now = market.get(row.day)
+        moved.append(None if base is None or now is None else (now.adj_close / base.adj_close - 1) * 100)
+    stock[-1], moved[-1] = split.stock_return * 100, split.market_return * 100
+    return {"days": days, "stock": stock, "market": moved, "peers": None}
 
 
 def first_day_at_or_below(symbol: str, start: date, end: date, drop_pct: float, path: Optional[str] = None) -> Optional[date]:

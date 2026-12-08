@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.models.news_article import NewsArticle
 from app.database import get_db
-from app.services.catalog import article_dict as _article_dict, list_companies as _companies
+from app.services.catalog import article_dict as _article_dict, list_companies
+from app.services import foreign
 from app.services.price_split_service import (data_mode, first_day_at_or_below, price_inventory, return_series,
                                               sector_inventory, worst_window)
 from app.services.keyword_insight import rank_news
@@ -107,6 +108,13 @@ class PullRequest(BaseModel):
     names: list[OutletName] = Field(default_factory=list, max_length=80)
 
 
+def _companies(db: Session) -> list:
+    """Thai companies from the database, and the foreign ones whose prices are on this machine."""
+    from app.services.price_split_service import _foreign_prices
+    have = _foreign_prices()
+    return list_companies(db) + [dict(c) for t, c in foreign.COMPANIES.items() if t in have]
+
+
 def _company(db: Session, ticker: str) -> dict:
     company = next((c for c in _companies(db) if c["ticker"].upper() == ticker.upper()), None)
     if not company:
@@ -193,14 +201,14 @@ def demo(db: Session = Depends(get_db)):
     companies = _companies(db)
     names = {c["ticker"].upper(): c["name"] for c in companies}
     stocks = []
-    for ticker in DEMO_TICKERS:
+    for ticker in DEMO_TICKERS + list(foreign.COMPANIES):
         window = worst_window(ticker, DEMO_WINDOW_DAYS)
         if ticker not in names or window is None:
             continue
         start, end, change = window
         articles = _window_articles(db, start, end)
         company = next(c for c in companies if c["ticker"].upper() == ticker)
-        stocks.append({"ticker": ticker, "name": names[ticker],
+        stocks.append({"ticker": ticker, "name": names[ticker], "market": company.get("market", "TH"),
                        "window": {"start": start.isoformat(), "end": end.isoformat(), "change_pct": change * 100},
                        # News stored for this window: any, naming the company, and about its business.
                        "news": {"in_window": len(articles),

@@ -83,6 +83,8 @@ BUSINESS_REASON_TEXT = {
     "telecom": "คนใช้มือถือและอินเทอร์เน็ตมากขึ้น",
     "healthcare": "คนไข้โรงพยาบาลเอกชนเพิ่มขึ้น",
     "retail": "กำลังซื้อและยอดขายค้าปลีกดีขึ้น",
+    "chips": "ความต้องการชิปสำหรับ AI และศูนย์ข้อมูลยังโต",
+    "devices": "ยอดขาย iPhone และบริการยังโต",
 }
 
 HYPE_ID = "hype"
@@ -105,7 +107,11 @@ DISCLAIMER = "ข้อมูลนี้ช่วยให้ทบทวนเ
 
 
 def reason_options(company: dict) -> list:
-    """Reasons a user can pick for this company, each with how it will be checked."""
+    """Reasons a user can pick for this company, each with how it will be checked.
+
+    A foreign stock has no per-share figures in its price data, so only its business reasons
+    are offered; its announced results are shown on every check instead.
+    """
     options = []
     for group in sorted(company_groups(company) - {"economy"}):
         if group in BUSINESS_REASON_TEXT:
@@ -116,7 +122,7 @@ def reason_options(company: dict) -> list:
                 "checkable": True,
                 "how_checked": f"ดูข่าวเรื่อง{SCENARIOS[group]['label']}ที่ออกมาหลังวันที่ซื้อ",
             })
-    for key, spec in METRIC_REASONS.items():
+    for key, spec in ({} if company.get("market") == "US" else METRIC_REASONS).items():
         options.append({"id": key, "text": spec["text"], "kind": "metric", "checkable": True,
                         "how_checked": spec["how_checked"]})
     # Every option offered can be checked against data (organiser advice, 3 Dec 2026).
@@ -246,12 +252,15 @@ def _compare(split) -> dict:
                      "text": _versus(stock, peers)})
         group = {"code": split.sector_code, "name": split.sector_name, "peers": list(split.peers), "peers_pct": peers,
                  "method": "หุ้นตัวอื่นในกลุ่มเดียวกันที่อยู่ในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด ไม่นับหุ้นตัวที่กำลังเช็ก ไม่ใช่ดัชนีหมวดของ SET"}
-    bars.append({"key": "market", "label": f"ตลาด (หุ้น {split.stocks_in_market_proxy} ตัวในไฟล์ราคา)", "pct": market})
+    market_label = getattr(split, "market_label", None) or f"ตลาด (หุ้น {split.stocks_in_market_proxy} ตัวในไฟล์ราคา)"
+    bars.append({"key": "market", "label": market_label, "pct": market})
     gaps.append({"key": "market", "label": "เทียบกับตลาด", "points": stock - market, "text": _versus(stock, market)})
     others = " ".join(f"{bar['label']} {_moved(bar['pct'])}" for bar in bars[1:])
     explain = (f"ในช่วงเดียวกัน {split.symbol} {_moved(stock)} {others} "
                + " และ".join(f"{gap['label']} {split.symbol} {gap['text']}" for gap in gaps))
-    how = ("ทุกตัวคิดจากราคาปิดที่ปรับแล้ว เทียบวันแรกกับวันสุดท้ายของช่วง ตลาดคือค่าเฉลี่ยของหุ้นทุกตัวในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด "
+    how = (("ทุกตัวคิดจากราคาปิด เทียบวันแรกกับวันสุดท้ายของช่วง ตลาดคือกองทุน SPY ซึ่งตามดัชนี S&P 500 ของสหรัฐ "
+            if getattr(split, "market_label", None) else
+            "ทุกตัวคิดจากราคาปิดที่ปรับแล้ว เทียบวันแรกกับวันสุดท้ายของช่วง ตลาดคือค่าเฉลี่ยของหุ้นทุกตัวในไฟล์ราคา ถ่วงด้วยมูลค่าตลาด ")
            + ("กลุ่มคือค่าเฉลี่ยแบบเดียวกันของหุ้นตัวอื่นในหมวดเดียวกัน ไม่นับหุ้นตัวที่เช็ก " if group else "")
            + "คำว่าจุดหมายถึงผลต่างของเปอร์เซ็นต์ เช่น ลง 30% เทียบกับลง 12% ต่างกัน 18 จุด")
     return {"bars": bars, "gaps": gaps, "explain": explain, "caution": COMPARE_CAUTION, "how_calculated": how, "group": group}

@@ -32,11 +32,25 @@ def _number(text: str) -> Optional[float]:
         return None
 
 
-@lru_cache(maxsize=1)
 def load_results() -> tuple:
+    """Thai results from the repository, and foreign ones from the folder outside it when present."""
+    from app.services import foreign
+    found = foreign.results_file()
+    return _load((RESULTS_FILE,) + ((found,) if found else ()))
+
+
+@lru_cache(maxsize=4)
+def _load(paths: tuple) -> tuple:
+    rows = []
+    for path in paths:
+        rows.extend(_read(path))
+    return tuple(sorted(rows, key=lambda row: (row["announced"], row["period"])))
+
+
+def _read(path: str) -> list:
     rows = []
     try:
-        with open(RESULTS_FILE, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             for raw in csv.DictReader(handle):
                 try:
                     announced = date.fromisoformat((raw.get("announced") or "").strip())
@@ -52,10 +66,11 @@ def load_results() -> tuple:
                     "revenue_mb": _number(raw.get("revenue_mb")),
                     "source": (raw.get("source") or "").strip(),
                     "url": (raw.get("url") or "").strip(),
+                    "unit": (raw.get("unit") or "").strip() or "ล้านบาท",
                 })
     except OSError:
-        return ()
-    return tuple(sorted(rows, key=lambda row: (row["announced"], row["period"])))
+        return []
+    return rows
 
 
 def change_pct(row: dict) -> Optional[float]:
@@ -72,28 +87,30 @@ def change_pct(row: dict) -> Optional[float]:
     return round((now - before) / before * 100, 1)
 
 
-def _baht(amount: float) -> str:
-    return f"{abs(amount):,.0f} ล้านบาท"
+def _baht(amount: float, unit: str = "ล้านบาท") -> str:
+    return f"{abs(amount):,.0f} {unit}"
 
 
 def describe(row: dict) -> dict:
     """One announced result as a state and a sentence. States: down, loss, up, same, told."""
     now, before, pct = row["net_profit_mb"], row["prior_net_profit_mb"], change_pct(row)
+    unit = row.get("unit") or "ล้านบาท"
+    money = lambda amount: _baht(amount, unit)  # noqa: E731
     if now is not None and now < 0:
         state = "loss"
-        text = f"ขาดทุนสุทธิ {_baht(now)}"
+        text = f"ขาดทุนสุทธิ {money(now)}"
         if before is not None:
-            text += f" งวดเดียวกันปีก่อน{'ขาดทุน' if before < 0 else 'กำไร'} {_baht(before)}"
+            text += f" งวดเดียวกันปีก่อน{'ขาดทุน' if before < 0 else 'กำไร'} {money(before)}"
     elif now is not None and before is not None and before < 0:
         state = "up"
-        text = f"กำไรสุทธิ {_baht(now)} จากที่ขาดทุน {_baht(before)} ในงวดเดียวกันปีก่อน"
+        text = f"กำไรสุทธิ {money(now)} จากที่ขาดทุน {money(before)} ในงวดเดียวกันปีก่อน"
     else:
         moved = "" if pct is None else f" {'ลดลง' if pct < 0 else 'เพิ่มขึ้น'} {abs(pct):g}% จากงวดเดียวกันปีก่อน"
-        text = (f"กำไรสุทธิ {_baht(now)}" if now is not None else "กำไรสุทธิ") + moved
+        text = (f"กำไรสุทธิ {money(now)}" if now is not None else "กำไรสุทธิ") + moved
         state = "told" if pct is None else "down" if pct <= -CHANGE_PCT else "up" if pct >= CHANGE_PCT else "same"
     return {
         "period": row["period"], "announced": row["announced"].isoformat(), "state": state, "text": text,
-        "net_profit_mb": now, "change_pct": pct, "revenue_mb": row["revenue_mb"],
+        "net_profit_mb": now, "change_pct": pct, "revenue_mb": row["revenue_mb"], "unit": unit,
         "source": row["source"], "url": row["url"],
     }
 
