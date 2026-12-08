@@ -158,7 +158,7 @@ COMPANY_ALIASES = {
     "scb": ("ไทยพาณิชย์", "siam commercial bank"),
     "bdms": ("กรุงเทพดุสิตเวชการ", "bangkok dusit medical"),
     "nvda": ("nvidia", "เอ็นวิเดีย", "อินวิเดีย"),
-    "aapl": ("apple inc", "แอปเปิล", "แอปเปิ้ล", "apple's", "apple shares", "apple stock"),
+    "aapl": ("apple", "แอปเปิล", "แอปเปิ้ล"),
 }
 
 

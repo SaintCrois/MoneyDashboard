@@ -6,7 +6,8 @@
     python -m server.scripts.fetch_foreign                 # NVDA and AAPL, plus SPY for the market
     python -m server.scripts.fetch_foreign NVDA            # one stock
 
-The free key allows about 25 calls a day; this uses 3 per stock plus 1 for SPY.
+The free key allows about 25 calls a day; this uses 4 per stock plus 2 for SPY. Headlines come from
+Thai outlets instead (the provider's news endpoint is paid); add --news to try it anyway.
 Writes prices.csv, results.csv and news.csv (see app/services/foreign.py), then the news can be
 loaded with `python -m server.scripts.import_news <folder>/news.csv`.
 Nothing here is committed: the provider's terms do not allow passing its data on.
@@ -51,8 +52,8 @@ def _call(params: dict, key: str) -> dict:
 
 
 def price_rows(symbol: str, data: dict) -> list:
-    """Daily closes since SINCE, oldest first, in the columns the price service reads."""
-    series = data.get("Time Series (Daily)") or {}
+    """Closes since SINCE, oldest first, in the columns the price service reads (daily or weekly answer)."""
+    series = data.get("Time Series (Daily)") or data.get("Weekly Time Series") or {}
     rows = []
     for day, values in sorted(series.items()):
         if date.fromisoformat(day) < SINCE:
@@ -61,6 +62,16 @@ def price_rows(symbol: str, data: dict) -> list:
         rows.append({"symbol": symbol, "date": day, "adjClose": close, "close": close,
                      "totalVolume": values.get("5. volume", "0"), "marketCap": 0})
     return rows
+
+
+def merge_rows(weekly: list, daily: list) -> list:
+    """Weekly closes up to the first daily one, then daily closes.
+
+    The free key gives the last 100 trading days daily and the full history only weekly, so the
+    older part of the period is one close a week. The page says so on every foreign check.
+    """
+    first_daily = daily[0]["date"] if daily else "9999-12-31"
+    return [row for row in weekly if row["date"] < first_daily] + daily
 
 
 def split_warnings(rows: list) -> list:
@@ -140,13 +151,16 @@ def main() -> int:
         print(f"Set {KEY_ENV} in .env first.")
         return 1
     os.makedirs(folder, exist_ok=True)
-    symbols = [s.upper() for s in sys.argv[1:]] or list(foreign.COMPANIES)
+    symbols = [s.upper() for s in sys.argv[1:] if not s.startswith("--")] or list(foreign.COMPANIES)
     prices, results, news = [], [], []
     for symbol in symbols + [foreign.MARKET]:
-        data = _call({"function": "TIME_SERIES_DAILY", "symbol": symbol, "outputsize": "full"}, key)
-        rows = price_rows(symbol, data)
+        # outputsize=full is a paid feature, so: the last 100 days daily, and the rest weekly.
+        daily = price_rows(symbol, _call({"function": "TIME_SERIES_DAILY", "symbol": symbol, "outputsize": "compact"}, key))
+        time.sleep(PAUSE_SECONDS)
+        weekly = price_rows(symbol, _call({"function": "TIME_SERIES_WEEKLY", "symbol": symbol}, key))
+        rows = merge_rows(weekly, daily)
         prices.extend(rows)
-        print(f"{symbol}: {len(rows)} days of prices")
+        print(f"{symbol}: {len(rows)} closes ({len(rows) - len(daily)} weekly, then {len(daily)} daily from {daily[0]['date'] if daily else '-'})")
         for warning in split_warnings(rows):
             print("  check for a split:", warning)
         time.sleep(PAUSE_SECONDS)
@@ -159,12 +173,17 @@ def main() -> int:
         found = result_rows(symbol, income, earnings)
         results.extend(found)
         print(f"{symbol}: {len(found)} announced quarters")
-        feed = _call({"function": "NEWS_SENTIMENT", "tickers": symbol, "time_from": SINCE.strftime("%Y%m%dT0000"),
-                      "sort": "RELEVANCE", "limit": "1000"}, key)
-        time.sleep(PAUSE_SECONDS)
-        items = news_rows(symbol, feed)
-        news.extend(items)
-        print(f"{symbol}: {len(items)} headlines")
+        if "--news" in sys.argv:
+            # The news endpoint is paid on the free key; it is tried only when asked for.
+            try:
+                feed = _call({"function": "NEWS_SENTIMENT", "tickers": symbol, "time_from": SINCE.strftime("%Y%m%dT0000"),
+                              "sort": "RELEVANCE", "limit": "1000"}, key)
+                items = news_rows(symbol, feed)
+                news.extend(items)
+                print(f"{symbol}: {len(items)} headlines")
+            except ProviderRefused as exc:
+                print(f"{symbol}: no headlines ({exc})")
+            time.sleep(PAUSE_SECONDS)
     _write(os.path.join(folder, "prices.csv"), prices, ["symbol", "date", "adjClose", "close", "totalVolume", "marketCap"])
     _write(os.path.join(folder, "results.csv"), results,
            ["ticker", "period", "announced", "net_profit_mb", "prior_net_profit_mb", "yoy_pct", "revenue_mb", "source", "url", "unit"])

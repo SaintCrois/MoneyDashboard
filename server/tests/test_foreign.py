@@ -82,6 +82,10 @@ def test_the_fetch_script_reads_the_providers_answers():
     rows = fetch_foreign.price_rows("NVDA", data)
     assert [r["date"] for r in rows] == ["2025-01-02", "2025-01-03"]               # nothing before the price data starts
     assert fetch_foreign.split_warnings(rows) == ["NVDA 2025-01-02 to 2025-01-03: close x0.10"]
+    weekly = fetch_foreign.price_rows("NVDA", {"Weekly Time Series": {"2024-12-27": {"4. close": "90", "5. volume": "9"},
+                                                                      "2025-01-03": {"4. close": "95", "5. volume": "9"}}})
+    merged = fetch_foreign.merge_rows(weekly, rows)
+    assert [r["date"] for r in merged] == ["2024-12-27", "2025-01-02", "2025-01-03"]  # weekly only before the first daily close
     income = {"quarterlyReports": [{"fiscalDateEnding": "2025-10-26", "netIncome": "3000000000", "totalRevenue": "9000000000"},
                                    {"fiscalDateEnding": "2024-10-27", "netIncome": "2000000000", "totalRevenue": "8000000000"}]}
     earnings = {"quarterlyEarnings": [{"fiscalDateEnding": "2025-10-26", "reportedDate": "2025-11-19"},
