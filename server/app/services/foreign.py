@@ -54,5 +54,24 @@ def news_file() -> Optional[str]:
     return _file("news.csv")
 
 
+# What the page says about how the foreign closes were collected, by the source the fetch script recorded.
+PRICE_NOTES = {
+    "tiingo": "ราคาของหุ้นต่างประเทศเป็นราคาปิดรายวันที่ปรับการแตกพาร์แล้ว จาก Tiingo ",
+    "alphavantage": ("ราคาของหุ้นต่างประเทศ 100 วันทำการล่าสุดเป็นรายวัน ก่อนหน้านั้นเป็นราคาปิดรายสัปดาห์ "
+                     "เพราะคีย์ฟรีของ Alpha Vantage ให้ราคารายวันแค่ 100 วัน "),
+}
+
+
+def price_note() -> str:
+    """One sentence on how the foreign closes were collected, from the note the fetch script left."""
+    found = _file("source.txt")
+    try:
+        with open(found, encoding="utf-8") as handle:
+            source = handle.read().strip()
+    except (OSError, TypeError):
+        source = "alphavantage"
+    return PRICE_NOTES.get(source, PRICE_NOTES["alphavantage"])
+
+
 def is_foreign(ticker: str) -> bool:
     return (ticker or "").strip().upper() in COMPANIES

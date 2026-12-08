@@ -5,6 +5,10 @@
 
     python -m server.scripts.fetch_foreign                 # NVDA and AAPL, plus SPY for the market
     python -m server.scripts.fetch_foreign NVDA            # one stock
+    python -m server.scripts.fetch_foreign --prices-only   # prices only (Tiingo), keep the results already fetched
+
+Prices come from Tiingo when TIINGO_API_KEY is set (full daily history on the free key),
+otherwise from Alpha Vantage (100 daily closes, then weekly). Results always come from Alpha Vantage.
 
 The free key allows about 25 calls a day; this uses 4 per stock plus 2 for SPY. Headlines come from
 Thai outlets instead (the provider's news endpoint is paid); add --news to try it anyway.
@@ -28,6 +32,8 @@ from app.services import foreign  # noqa: E402
 
 BASE = "https://www.alphavantage.co/query"
 KEY_ENV = "ALPHAVANTAGE_API_KEY"
+TIINGO_ENV = "TIINGO_API_KEY"
+TIINGO_BASE = "https://api.tiingo.com/tiingo/daily/{symbol}/prices"
 SINCE = date(2024, 12, 1)
 PAUSE_SECONDS = 13          # the free key allows a few calls a minute
 THAI_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
@@ -62,6 +68,32 @@ def price_rows(symbol: str, data: dict) -> list:
         rows.append({"symbol": symbol, "date": day, "adjClose": close, "close": close,
                      "totalVolume": values.get("5. volume", "0"), "marketCap": 0})
     return rows
+
+
+def tiingo_rows(symbol: str, data: list) -> list:
+    """Daily closes from Tiingo, adjusted for splits and dividends, in the columns the price service reads."""
+    rows = []
+    for item in data if isinstance(data, list) else []:
+        day = (item.get("date") or "")[:10]
+        try:
+            if date.fromisoformat(day) < SINCE:
+                continue
+        except ValueError:
+            continue
+        rows.append({"symbol": symbol, "date": day, "adjClose": item.get("adjClose") or item.get("close"),
+                     "close": item.get("close"), "totalVolume": item.get("volume") or 0, "marketCap": 0})
+    return rows
+
+
+def _tiingo(symbol: str, key: str) -> list:
+    url = TIINGO_BASE.format(symbol=symbol.lower()) + "?" + urlencode({"startDate": SINCE.isoformat()})
+    request = Request(url, headers={"User-Agent": "tiny-prototype/1.0", "Authorization": f"Token {key}",
+                                    "Content-Type": "application/json"})
+    with urlopen(request, timeout=60) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    if isinstance(data, dict):
+        raise ProviderRefused(f"Tiingo {symbol}: {str(data.get('detail', data))[:200]}")
+    return data
 
 
 def merge_rows(weekly: list, daily: list) -> list:
@@ -146,25 +178,35 @@ def _write(path: str, rows: list, columns: list) -> None:
 
 def main() -> int:
     key = os.getenv(KEY_ENV, "").strip()
+    tiingo = os.getenv(TIINGO_ENV, "").strip()
     folder = os.path.expanduser(os.getenv(foreign.DIR_ENV, "").strip() or "~/Downloads/TINY_FOREIGN")
-    if not key:
-        print(f"Set {KEY_ENV} in .env first.")
+    prices_only = "--prices-only" in sys.argv
+    if not tiingo and not key:
+        print(f"Set {TIINGO_ENV} or {KEY_ENV} in .env first.")
+        return 1
+    if not key and not prices_only:
+        print(f"Announced results need {KEY_ENV}; add --prices-only to fetch prices from Tiingo alone.")
         return 1
     os.makedirs(folder, exist_ok=True)
     symbols = [s.upper() for s in sys.argv[1:] if not s.startswith("--")] or list(foreign.COMPANIES)
     prices, results, news = [], [], []
     for symbol in symbols + [foreign.MARKET]:
-        # outputsize=full is a paid feature, so: the last 100 days daily, and the rest weekly.
-        daily = price_rows(symbol, _call({"function": "TIME_SERIES_DAILY", "symbol": symbol, "outputsize": "compact"}, key))
-        time.sleep(PAUSE_SECONDS)
-        weekly = price_rows(symbol, _call({"function": "TIME_SERIES_WEEKLY", "symbol": symbol}, key))
-        rows = merge_rows(weekly, daily)
+        if tiingo:
+            # Tiingo's free key gives full daily history, adjusted for splits and dividends.
+            rows = tiingo_rows(symbol, _tiingo(symbol, tiingo))
+            print(f"{symbol}: {len(rows)} daily closes from Tiingo")
+        else:
+            # Alpha Vantage's outputsize=full is a paid feature, so: the last 100 days daily, and the rest weekly.
+            daily = price_rows(symbol, _call({"function": "TIME_SERIES_DAILY", "symbol": symbol, "outputsize": "compact"}, key))
+            time.sleep(PAUSE_SECONDS)
+            weekly = price_rows(symbol, _call({"function": "TIME_SERIES_WEEKLY", "symbol": symbol}, key))
+            rows = merge_rows(weekly, daily)
+            print(f"{symbol}: {len(rows)} closes ({len(rows) - len(daily)} weekly, then {len(daily)} daily from {daily[0]['date'] if daily else '-'})")
+            for warning in split_warnings(rows):
+                print("  check for a split:", warning)
+            time.sleep(PAUSE_SECONDS)
         prices.extend(rows)
-        print(f"{symbol}: {len(rows)} closes ({len(rows) - len(daily)} weekly, then {len(daily)} daily from {daily[0]['date'] if daily else '-'})")
-        for warning in split_warnings(rows):
-            print("  check for a split:", warning)
-        time.sleep(PAUSE_SECONDS)
-        if symbol == foreign.MARKET:
+        if symbol == foreign.MARKET or prices_only:
             continue
         income = _call({"function": "INCOME_STATEMENT", "symbol": symbol}, key)
         time.sleep(PAUSE_SECONDS)
@@ -185,10 +227,14 @@ def main() -> int:
                 print(f"{symbol}: no headlines ({exc})")
             time.sleep(PAUSE_SECONDS)
     _write(os.path.join(folder, "prices.csv"), prices, ["symbol", "date", "adjClose", "close", "totalVolume", "marketCap"])
-    _write(os.path.join(folder, "results.csv"), results,
-           ["ticker", "period", "announced", "net_profit_mb", "prior_net_profit_mb", "yoy_pct", "revenue_mb", "source", "url", "unit"])
+    with open(os.path.join(folder, "source.txt"), "w", encoding="utf-8") as handle:
+        handle.write("tiingo" if tiingo else "alphavantage")
+    if not prices_only:
+        _write(os.path.join(folder, "results.csv"), results,
+               ["ticker", "period", "announced", "net_profit_mb", "prior_net_profit_mb", "yoy_pct", "revenue_mb", "source", "url", "unit"])
     unique = list({row["url"]: row for row in news}.values())
-    _write(os.path.join(folder, "news.csv"), unique[:500], ["published", "source", "title", "url", "summary"])
+    if unique:
+        _write(os.path.join(folder, "news.csv"), unique[:500], ["published", "source", "title", "url", "summary"])
     print(f"wrote {folder}: {len(prices)} price rows, {len(results)} results, {min(len(unique), 500)} headlines")
     return 0
 
