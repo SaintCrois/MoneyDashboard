@@ -40,6 +40,15 @@ export interface ReasonOption {
   how_checked: string;
 }
 
+/** What a pasted page declares about itself. Read on a team machine only; nothing is stored on the server. */
+export interface PageRead {
+  url: string;
+  title: string;
+  site: string;
+  published: string | null;
+  description?: string;
+}
+
 /** One piece of a pasted post: the post's own words, the pile it belongs to, and the checkable reason it touches. */
 export interface PostClaim {
   quote: string;
@@ -393,6 +402,8 @@ export interface Note {
   idea_from?: IdeaFrom;
   /** With idea_from "other": where the idea came from, in the user's own words. */
   idea_text?: string;
+  /** The page the idea came from, when the user pasted its link: what the page says about itself. */
+  idea_link?: PageRead;
   /** Money put into this stock, in baht, when the user's portfolio says so. Stays in this browser. */
   amount?: number;
   plan?: NotePlan;
@@ -504,6 +515,8 @@ export const tinyApi = {
   /** A pasted post sorted into what can be checked, opinion and forecast. By rule unless `ask` is given. */
   sortPost: (ticker: string, text: string, ask?: AiAsk) =>
     post("/api/tiny/post", { ticker, text, ...(ask ? askFields(ask) : {}) }).then((r) => json<PostSplit>(r)),
+  /** Read a pasted link's headline, outlet and date. */
+  readLink: (url: string) => post("/api/tiny/link", { url }).then((r) => json<PageRead>(r)),
   stats: () => fetch("/api/tiny/stats").then((r) => json<AiStats>(r)),
   /** Every recorded purchase side by side. Code only: this never asks for the AI reading. */
   overview: (notes: Pick<Note, "id" | "ticker" | "bought_on" | "reasons" | "threshold" | "alerts" | "stage">[], outlets: string[] | null = null) =>

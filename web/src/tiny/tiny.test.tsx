@@ -135,6 +135,12 @@ function fakeBackend() {
       return asked.ai_code === "the-test-code" ? reply(result(false)) : reply({ detail: "รหัสไม่ถูกต้อง" }, 401);
     }
     if (url === "/api/tiny/match") return reply({ connected: true, options: [REASONS[1]] });
+    if (url === "/api/tiny/link") {
+      const asked = JSON.parse(String(init?.body)) as { url: string };
+      if (asked.url.includes("blocked")) return reply({ detail: "เปิดลิงก์นี้ไม่ได้" }, 422);
+      return reply({ url: asked.url, title: "AOT ปันผลสม่ำเสมอ ผู้โดยสารเพิ่มขึ้น", site: "Test Post", published: "2026-03-01",
+                     description: "บริษัทจ่ายปันผลทุกปี นักวิเคราะห์มองว่าปีหน้ากำไรน่าจะโตต่อ" });
+    }
     if (url === "/api/tiny/post") {
       const asked = JSON.parse(String(init?.body)) as { text: string; ai_key?: string; ai_code?: string };
       const withAi = !!asked.ai_key || asked.ai_code === "the-test-code";
@@ -544,6 +550,35 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(screen.getByRole("button", { name: "ให้ AI อ่านข่าว" }));
     await waitFor(() => expect(screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })).toHaveLength(2));
     expect(sent.filter((call) => call.url === "/api/tiny/check").pop()!.body.ai_key).toBe(OWN_KEY);
+  });
+
+  it("reads a pasted link, takes its headline apart, and keeps the link with the record", async () => {
+    fakeBackend();
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "คลิปหรือโพสต์ในโซเชียล" }));
+    const link = await screen.findByLabelText("ลิงก์ของข่าวหรือโพสต์");
+    fireEvent.change(link, { target: { value: "https://x.example/blocked" } });
+    fireEvent.click(screen.getByRole("button", { name: "อ่านจากลิงก์" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("เปิดลิงก์นี้ไม่ได้");
+    fireEvent.change(link, { target: { value: "https://x.example/news/1" } });
+    fireEvent.click(screen.getByRole("button", { name: "อ่านจากลิงก์" }));
+    await screen.findByRole("region", { name: "โพสต์ที่แยกแล้ว" });
+    expect(document.body.textContent).toContain("อ่านจากลิงก์ได้: AOT ปันผลสม่ำเสมอ ผู้โดยสารเพิ่มขึ้น");
+    const sorted = sent.filter((call) => call.url === "/api/tiny/post").pop()!.body;
+    expect(sorted.text).toBe("AOT ปันผลสม่ำเสมอ ผู้โดยสารเพิ่มขึ้น\nบริษัทจ่ายปันผลทุกปี นักวิเคราะห์มองว่าปีหน้ากำไรน่าจะโตต่อ");
+    fireEvent.click(screen.getByRole("button", { name: /ไปเลือกเหตุผลของคุณ/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ปันผลน่าสนใจ" }));
+    fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้ค่าที่แนะนำ/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "กลับมาทบทวนเองก่อน" }));
+    await screen.findByRole("button", { name: /ดูผลเช็ก/ });
+    const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]")[0];
+    expect(saved.idea_link).toEqual({ url: "https://x.example/news/1", title: "AOT ปันผลสม่ำเสมอ ผู้โดยสารเพิ่มขึ้น", site: "Test Post", published: "2026-03-01" });
+    fireEvent.click(screen.getByRole("button", { name: /ดูผลเช็ก/ }));
+    const card = await screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
+    expect(card.querySelector('[data-part="own"] a[href="https://x.example/news/1"]')).not.toBeNull();
   });
 
   it("offers one recommended setting for when to come back, and saves it in one press", async () => {

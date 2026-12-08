@@ -27,6 +27,8 @@ from app.services.news_sources import get_configured_sources
 from app.services import fundamentals, tiny_access
 from app.services.tiny_ai import MAX_ARTICLES, OWN_KEY_MODEL, gemini_from_env, gemini_with_key
 from app.services.tiny_post import MAX_POST
+from app.services import tiny_link
+from app.services.tiny_sources import FeedProblem as LinkProblem
 from app.services.tiny_reader import match_for_user, post_for_user, read_for_check, stored_totals, usage_today
 from app.services.tiny_service import PriceDataUnavailable, apply_ai, check_thesis, reason_options, reword_for_watching
 from app.services.tiny_sources import (FeedProblem, add_custom, check_address, custom_sources, editable, preview,
@@ -549,3 +551,19 @@ def sort_social_post(body: SocialPost, request: Request, db: Session = Depends(g
     answer = post_for_user(db, model, body.text, options, may_call, own_key=own_key)
     return {"ticker": company["ticker"], **answer,
             "note": "ไทนี่ไม่ได้ตัดสินว่าโพสต์นี้จริงหรือไม่จริง แค่แยกให้เห็นว่าส่วนไหนตรวจกับข้อมูลได้ ทุกข้อความยกมาจากโพสต์ตรงตัว"}
+
+
+class PastedLink(BaseModel):
+    url: str = Field(..., min_length=10, max_length=500)
+
+
+@router.post("/tiny/link", dependencies=[Depends(require_team_mode)])
+def read_pasted_link(body: PastedLink):
+    """The headline, outlet, date and description a pasted page declares. Nothing is stored.
+
+    Team mode only: it makes this server fetch an address somebody typed.
+    """
+    try:
+        return tiny_link.read_link(body.url)
+    except LinkProblem as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc

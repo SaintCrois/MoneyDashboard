@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, ImageUp, Plus, RotateCcw, Sparkles } from "lucide-react";
 import { Mascot } from "../Mascot";
 import { useStored } from "../hooks";
-import { checkProblem, forStage, stageWords, thaiDate, tinyApi, type AiAsk, type AiSession, type CheckResult, type Demo, type DemoStock, type IdeaFrom, type Note, type NoteAlerts, type NotedReason, type NotePlan, type PostSplit, type ReasonOption, type Stage } from "../tinyApi";
+import { checkProblem, forStage, stageWords, thaiDate, tinyApi, type AiAsk, type AiSession, type CheckResult, type Demo, type DemoStock, type IdeaFrom, type Note, type NoteAlerts, type NotedReason, type NotePlan, type PageRead, type PostSplit, type ReasonOption, type Stage } from "../tinyApi";
 import { AiAccess } from "./AiAccess";
 import { CheckCard, DataPill, HandoffPreview } from "./CheckCard";
 import { moneyWithReasons, portfolioRows, readNotes, weightOf } from "./insight";
@@ -84,6 +84,9 @@ export function Chat({
   const [postSplit, setPostSplit] = useState<PostSplit | null>(null);
   const [postBusy, setPostBusy] = useState(false);
   const [postProblem, setPostProblem] = useState("");
+  /** A link the user pasted instead of the post's text, and what its page says about itself. */
+  const [linkText, setLinkText] = useState("");
+  const [postLink, setPostLink] = useState<PageRead | null>(null);
   /** The rule step offers one recommended setting; the full set of fields opens only on request. */
   const [ruleOpen, setRuleOpen] = useState(false);
   /** After a check, trying another day is a side road, so its field stays folded until asked for. */
@@ -252,6 +255,8 @@ export function Chat({
       setPostText("");
       setPostSplit(null);
       setPostProblem("");
+      setLinkText("");
+      setPostLink(null);
       push(mine, {
         from: "tiny",
         kind: "text",
@@ -281,8 +286,8 @@ export function Chat({
    * Sort the pasted post. Without `ask` the server sorts it by rule and no model is used.
    * With `ask` (the team's code or the user's own key) a model sorts it again in finer pieces.
    */
-  function sortPost(ask?: AiAsk): Promise<void> {
-    const text = postText.trim().slice(0, 2000);
+  function sortPost(ask?: AiAsk, given?: string): Promise<void> {
+    const text = (given ?? postText).trim().slice(0, 2000);
     if (!stock || text.length < 20) return Promise.resolve();
     setPostBusy(true);
     setPostProblem("");
@@ -297,7 +302,8 @@ export function Chat({
           if (!data.ai.connected) throw new Error("เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI");
           throw new Error(data.ai.note ?? "AI แยกโพสต์ไม่สำเร็จ ผลที่เห็นแยกด้วยกฎคำ");
         }
-        const first = postSplit === null;
+        // From a link, the link itself was already said in the chat; from pasted text, the text is.
+        const first = postSplit === null && given === undefined;
         setPostSplit(data);
         const shown = text.replace(/\s+/g, " ");
         push(
@@ -310,6 +316,41 @@ export function Chat({
         setPostProblem("แยกโพสต์ไม่สำเร็จ ลองใหม่อีกครั้ง หรือข้ามขั้นนี้");
       })
       .finally(() => setPostBusy(false));
+  }
+
+  /**
+   * Read a pasted link: the page's own headline, outlet, date and short description become the
+   * text that is taken apart, and the link is kept with the record. On a team machine only.
+   */
+  function readLink() {
+    const url = linkText.trim();
+    if (!stock || !/^https:\/\/\S+$/.test(url)) {
+      setPostProblem("ลิงก์ต้องขึ้นต้นด้วย https://");
+      return;
+    }
+    setPostBusy(true);
+    setPostProblem("");
+    timed("POST /api/tiny/link อ่านหัวข้อและวันที่จากลิงก์", () => tinyApi.readLink(url), (page) => `${page.site} ${page.published ?? "ไม่มีวันที่"}`)
+      .then((page) => {
+        setPostLink(page);
+        const text = [page.title, page.description].filter(Boolean).join("\n");
+        setPostText(text);
+        push(
+          { from: "me", kind: "text", text: url.length > 90 ? `${url.slice(0, 90)}…` : url },
+          {
+            from: "tiny",
+            kind: "text",
+            text: `อ่านจากลิงก์ได้: ${page.title}`,
+            sub: `${page.site}${page.published ? ` ลงวันที่ ${thaiDate(page.published)}` : " หน้านี้ไม่ได้บอกวันที่"} ไทนี่อ่านแค่หัวข้อกับคำโปรยที่หน้าเว็บประกาศไว้`,
+          },
+        );
+        setPostBusy(false);
+        return sortPost(undefined, text);
+      })
+      .catch((error: unknown) => {
+        setPostBusy(false);
+        setPostProblem(error instanceof Error && error.message ? error.message : "อ่านลิงก์นี้ไม่ได้ ลองคัดลอกข้อความมาวางแทน");
+      });
   }
 
   /** Leave the post step. The reasons the post touches are marked, and the user still chooses. */
@@ -457,6 +498,7 @@ export function Chat({
       stage,
       ...(ideaFrom ? { idea_from: ideaFrom } : {}),
       ...(ideaFrom === "other" && ideaTyped ? { idea_text: ideaTyped } : {}),
+      ...(ideaFrom === "social" && postLink ? { idea_link: { url: postLink.url, title: postLink.title, site: postLink.site, published: postLink.published } } : {}),
       ...(held ? { amount: held.amount } : {}),
       ...(plan ? { plan } : {}),
       reasons: picked,
@@ -581,6 +623,8 @@ export function Chat({
     setPostText("");
     setPostSplit(null);
     setPostProblem("");
+    setLinkText("");
+    setPostLink(null);
     setRuleOpen(false);
     setDayOpen(false);
     setDraft(null);
@@ -719,8 +763,17 @@ export function Chat({
       </div>
     ) : (
       <div className="tn-stack">
+        <div className="tn-row">
+          <label className="tn-field tn-field-grow">
+            <span>ลิงก์ของข่าวหรือโพสต์</span>
+            <input type="url" value={linkText} maxLength={500} placeholder="https://" onChange={(event) => setLinkText(event.target.value)} />
+          </label>
+          <button type="button" className="tn-btn tn-btn-ghost" disabled={postBusy || !linkText.trim()} onClick={readLink}>
+            อ่านจากลิงก์
+          </button>
+        </div>
         <label className="tn-field">
-          <span>ข้อความของโพสต์</span>
+          <span>หรือวางข้อความของโพสต์</span>
           <textarea
             className="tn-textarea"
             value={postText}
@@ -747,7 +800,7 @@ export function Chat({
           </p>
         ) : null}
         <p className="tn-hint">
-          <Phrases text="ขั้นนี้แยกด้วยกฎคำ ยังไม่ใช้ AI ข้อความไม่ถูกเก็บ โพสต์ตัวอย่างเป็นข้อความที่ทีมแต่งขึ้น ไม่ใช่โพสต์จริง" />
+          <Phrases text="ลิงก์ใช้ได้กับเว็บข่าวและบล็อก โพสต์ที่ต้องล็อกอินก่อนอ่านไม่ได้ ให้คัดลอกข้อความมาวางแทน ขั้นนี้แยกด้วยกฎคำ ยังไม่ใช้ AI ข้อความไม่ถูกเก็บ โพสต์ตัวอย่างเป็นข้อความที่ทีมแต่งขึ้น" />
         </p>
       </div>
     );

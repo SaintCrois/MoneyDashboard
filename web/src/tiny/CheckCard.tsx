@@ -373,7 +373,19 @@ export function OwnWords({ note, weight = null }: { note: Note; weight?: number 
         {from ? (
           <>
             <dt>ที่มาของไอเดีย</dt>
-            <dd>{from}</dd>
+            <dd>
+              {from}
+              {note.idea_link ? (
+                <span className="tn-own-link">
+                  <SourceLink title={note.idea_link.title} url={note.idea_link.url} />
+                  <span className="tn-fine">
+                    {" "}
+                    {note.idea_link.site}
+                    {note.idea_link.published ? ` ${thaiDate(note.idea_link.published)}` : ""}
+                  </span>
+                </span>
+              ) : null}
+            </dd>
           </>
         ) : null}
         {wrongIf ? (
@@ -637,7 +649,10 @@ export function HandoffPreview({ note, result, portfolio = [] }: { note: Note; r
         {note.idea_from ? (
           <>
             <dt>ลูกค้าได้ไอเดียมาจาก</dt>
-            <dd>{ideaText(note)}</dd>
+            <dd>
+              {ideaText(note)}
+              {note.idea_link ? ` (${note.idea_link.site}: ${note.idea_link.title})` : ""}
+            </dd>
           </>
         ) : null}
         <dt>เหตุผลที่ลูกค้าจดไว้เอง</dt>

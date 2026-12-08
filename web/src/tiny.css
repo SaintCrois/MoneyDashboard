@@ -2828,3 +2828,10 @@
 .tn-funda-head b {
   font-weight: 600;
 }
+
+/* The page an idea came from, under "where the idea came from". */
+.tn-own-link {
+  display: block;
+  margin-top: var(--space-3xs);
+  overflow-wrap: anywhere;
+}
