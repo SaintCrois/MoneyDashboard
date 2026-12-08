@@ -242,7 +242,7 @@ export function AiBrief({ result, full = false }: { result: CheckResult; full?: 
   );
 }
 
-export function AiLine({ result, onAskAi }: { result: CheckResult; onAskAi?: (ask: AiAsk) => Promise<void> }) {
+export function AiLine({ result, onAskAi, compact = false }: { result: CheckResult; onAskAi?: (ask: AiAsk) => Promise<void>; compact?: boolean }) {
   const ai = result.ai;
   const read = ai?.read?.articles ?? 0;
   const checked = "ความเห็นของ AI มาจากข่าวที่มีเท่านั้น และอาจผิดได้ ทุกประโยคถูกตรวจแล้วว่าไม่มีตัวเลขนอกข่าว ไม่คาดการณ์ราคาหุ้น และไม่แนะนำให้ซื้อ ขาย หรือถือ";
@@ -251,9 +251,9 @@ export function AiLine({ result, onAskAi }: { result: CheckResult; onAskAi?: (as
     return (
       <div className="tn-locked">
         <p>
-          มีข่าว {read} ชิ้นที่เกี่ยวกับเหตุผลของคุณ {ai?.note}
+          มีข่าว {read} ชิ้นที่เกี่ยวกับเหตุผลของคุณ {compact ? "ยังไม่ได้ให้ AI อ่าน AI ทำงานเฉพาะเมื่อคุณสั่ง" : ai?.note}
         </p>
-        {onAskAi ? <AiAccess needsCode={ai?.needs_code !== false} onAsk={onAskAi} /> : null}
+        {onAskAi ? <AiAccess needsCode={ai?.needs_code !== false} onAsk={onAskAi} folded={compact} /> : null}
       </div>
     );
   }
@@ -457,7 +457,7 @@ export function CheckCard({
           ))}
         </ul>
         <AiBrief result={result} full={full} />
-        <AiLine result={result} onAskAi={onAskAi} />
+        <AiLine result={result} onAskAi={onAskAi} compact={!full} />
       </section>
 
       <OwnWords note={note} weight={weight} />
@@ -471,8 +471,22 @@ export function CheckCard({
       </section>
 
       <section data-part="parts">
-        <h4>ราคาในช่วงเดียวกัน เทียบกับตลาดและหุ้นกลุ่มเดียวกัน</h4>
-        <Compare result={result} compact={!full} />
+        {full ? (
+          <>
+            <h4>ราคาในช่วงเดียวกัน เทียบกับตลาดและหุ้นกลุ่มเดียวกัน</h4>
+            <Compare result={result} />
+          </>
+        ) : (
+          // In the chat the prices are one line; the bars and how they are worked out are on the full page.
+          <p className="tn-price-line">
+            {market.bars.map((bar) => (
+              <span key={bar.key} className="tn-ph">
+                {bar.label} <span className="tn-compare-num">{signedPct(bar.pct)}</span>
+              </span>
+            ))}{" "}
+            <span className="tn-ph">เป็นการเทียบ ไม่ได้บอกว่าราคาขยับเพราะอะไร</span>
+          </p>
+        )}
         {full ? (
           <>
             <From sources={market.group ? ["prices", "sectors"] : ["prices"]} how="โค้ดคิดจากราคาปิด ไม่ได้ใช้ AI" />

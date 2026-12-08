@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bell, Building2, LayoutDashboard, ListChecks, MessageCircle, Monitor, Newspaper, Settings, Smartphone } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Building2, LayoutDashboard, ListChecks, MessageCircle, Monitor, Settings, Smartphone } from "lucide-react";
 import { type Level } from "./api";
 import { useRoute, useStored } from "./hooks";
 import { StockPage } from "./pages/Stock";
@@ -23,19 +23,17 @@ function recordedTickers(): string[] {
   }
 }
 
-// Tiny's pages lead. WhyMove's pages follow: they are the news engine behind Tiny.
-// The bottom dock on narrow screens shows the first five; the rest are linked from the "ระบบ" page.
-// The dashboard ("ภาพรวม") is where the recorded stocks, their charts and their news live.
+// The menu has two groups. First what a user of Tiny needs: the chat, their dashboard, settings.
+// Then the pages that show how the product works, for people judging it. The older WhyMove pages
+// (today's news, alerts) are still at #/news and #/alerts and are linked from the "ระบบ" page.
 const NAV = [
-  { key: "", label: "ไทนี่", icon: MessageCircle },
-  { key: "notes", label: "ภาพรวม", icon: LayoutDashboard },
-  { key: "trinity", label: "Trinity", icon: Building2 },
-  { key: "how", label: "ระบบ", icon: ListChecks },
-  { key: "news", label: "ข่าววันนี้", icon: Newspaper },
-  { key: "alerts", label: "แจ้งเตือน", icon: Bell },
-  { key: "settings", label: "ตั้งค่า", icon: Settings },
+  { key: "", label: "ไทนี่", icon: MessageCircle, group: "user" },
+  { key: "notes", label: "ภาพรวม", icon: LayoutDashboard, group: "user" },
+  { key: "settings", label: "ตั้งค่า", icon: Settings, group: "user" },
+  { key: "trinity", label: "Trinity", icon: Building2, group: "judge" },
+  { key: "how", label: "ระบบ", icon: ListChecks, group: "judge" },
 ];
-const DOCK = NAV.slice(0, 5);
+const DOCK = NAV;
 
 /** Desktop or phone-width preview of the app, for the demo. */
 function DeviceSwitch({ device, onChange }: { device: string; onChange: (d: string) => void }) {
@@ -113,11 +111,14 @@ export function App() {
               <BrandMark />
               <span className="rail-name">ไทนี่</span>
             </a>
-            {NAV.map(({ key, label, icon: Icon }) => (
-              <a key={key} className="rail-item" href={`#/${key}`} aria-current={navKey === key ? "page" : undefined}>
-                <Icon aria-hidden size={20} strokeWidth={1.75} />
-                {label}
-              </a>
+            {NAV.map(({ key, label, icon: Icon, group }, index) => (
+              <Fragment key={key}>
+                {group === "judge" && NAV[index - 1]?.group !== "judge" ? <p className="rail-group">เบื้องหลัง</p> : null}
+                <a className="rail-item" href={`#/${key}`} aria-current={navKey === key ? "page" : undefined}>
+                  <Icon aria-hidden size={20} strokeWidth={1.75} />
+                  {label}
+                </a>
+              </Fragment>
             ))}
             <div className="rail-foot">
               <DeviceSwitch device={device} onChange={setDevice} />

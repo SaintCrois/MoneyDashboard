@@ -16,6 +16,7 @@ export function AiAccess({
   serverReady = true,
   label = "ให้ AI อ่านข่าว",
   busyLabel = "AI กำลังอ่าน",
+  folded = false,
 }: {
   needsCode: boolean;
   onAsk: (ask: AiAsk) => Promise<void>;
@@ -23,8 +24,11 @@ export function AiAccess({
   serverReady?: boolean;
   label?: string;
   busyLabel?: string;
+  /** In a chat card: start as one button, and show the code field only after it is pressed. */
+  folded?: boolean;
 }) {
   const ownKey = useAiKey();
+  const [unfolded, setUnfolded] = useState(false);
   const [code, setCode] = useState("");
   const [state, setState] = useState<{ status: "idle" | "sending" } | { status: "problem"; text: string }>({ status: "idle" });
   /** The field for a key of the visitor's own, opened in place so nobody has to find the settings page. */
@@ -69,6 +73,16 @@ export function AiAccess({
     );
   }
 
+  // Someone with a key of their own needs no code, so there is nothing to fold away for them.
+  if (folded && !unfolded && !ownKey && serverReady) {
+    return (
+      <div className="tn-row tn-access">
+        <button type="button" className="tn-btn tn-btn-ghost" aria-expanded={false} onClick={() => setUnfolded(true)}>
+          {label}
+        </button>
+      </div>
+    );
+  }
   if (!ownKey && !serverReady) {
     return (
       <div className="tn-row tn-access">

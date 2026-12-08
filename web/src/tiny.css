@@ -2769,3 +2769,28 @@
   font-weight: 600;
   color: var(--color-ink);
 }
+
+/* The chat card's prices: one line of figures, the full comparison is a press away. */
+.tn-price-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-md);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  line-height: var(--leading-body);
+}
+.tn-price-line .tn-compare-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+/* The rail's second group: pages that show how the product works, for people judging it. */
+.rail-group {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.6875rem;
+  color: var(--secondary);
+  text-align: center;
+}

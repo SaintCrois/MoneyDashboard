@@ -374,6 +374,8 @@ describe("the chat, from picking a stock to the result card", () => {
     expect(card.textContent).toContain("AI ทำงานเฉพาะเมื่อคุณสั่ง");
     expect(card.textContent).not.toContain("ความเห็นของ AI");
 
+    // In the chat the AI sits behind one button; pressing it shows the code field.
+    fireEvent.click([...card.querySelectorAll("button")].find((button) => button.textContent?.trim() === "ให้ AI อ่านข่าว")!);
     const code = card.querySelector('input[type="password"]') as HTMLInputElement;
     fireEvent.change(code, { target: { value: "a-wrong-code" } });
     fireEvent.click(screen.getByRole("button", { name: "ให้ AI อ่านข่าว" }));
@@ -493,6 +495,9 @@ describe("the chat, from picking a stock to the result card", () => {
   it("lets a key be given right where the AI is asked for, without visiting the settings page", async () => {
     fakeBackend();
     const card = await recordAndCheck();
+    expect(card.querySelector('input[type="password"]')).toBeNull();                 // nothing to type into until asked
+    // In the chat the AI sits behind one button; pressing it shows the code field.
+    fireEvent.click([...card.querySelectorAll("button")].find((button) => button.textContent?.trim() === "ให้ AI อ่านข่าว")!);
     fireEvent.click([...card.querySelectorAll("button")].find((button) => /ใส่คีย์ AI ของคุณเองตรงนี้/.test(button.textContent ?? ""))!);
     const field = card.querySelector('.tn-access-key input[type="password"]') as HTMLInputElement;
     fireEvent.change(field, { target: { value: "bad key" } });
