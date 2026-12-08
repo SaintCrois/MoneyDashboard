@@ -262,11 +262,12 @@ describe("the chat, from picking a stock to the result card", () => {
   }
   async function recordAndCheck(options: { stage?: "watching" } = {}) {
     await record(options);
+    fireEvent.click(await screen.findByRole("button", { name: "ตั้งเอง" }));               // the full set of fields opens on request
     fireEvent.click(await screen.findByRole("button", { name: "ราคาลงเกิน 15%" }));
     fireEvent.change(screen.getByLabelText(/อย่างอื่นที่จะทำให้เหตุผลนี้ไม่จริง/), { target: { value: "ผู้บริหารเปลี่ยน" } });
     fireEvent.click(screen.getByRole("button", { name: /ตั้งตามนี้/ }));
     fireEvent.click(await screen.findByRole("button", { name: "กลับมาทบทวนเองก่อน" }));
-    fireEvent.click(await screen.findByRole("button", { name: /ข้ามไปวันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /ดูผลเช็ก/ }));
     return screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
   }
   /** Press the card's button that opens the web page, then show that page as the app would. */
@@ -280,6 +281,7 @@ describe("the chat, from picking a stock to the result card", () => {
   it("saves the typed fall, rise and months instead of fixed ones", async () => {
     fakeBackend();
     await record();
+    fireEvent.click(await screen.findByRole("button", { name: "ตั้งเอง" }));               // the full set of fields opens on request
     const save = await screen.findByRole("button", { name: /ตั้งตามนี้/ });
     expect((save as HTMLButtonElement).disabled).toBe(true);
     const fall = screen.getByLabelText(/ราคาลงเกินกี่เปอร์เซ็นต์/);
@@ -292,7 +294,7 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.change(screen.getByLabelText(/ให้กลับมาทุกกี่เดือน/), { target: { value: "6" } });
     fireEvent.click(save);
     fireEvent.click(await screen.findByRole("button", { name: "ยังไม่ตั้งแผน" }));
-    await screen.findByRole("button", { name: /ข้ามไปวันนี้/ });
+    await screen.findByRole("button", { name: /ดูผลเช็ก/ });
     const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
     expect(saved[0]).toMatchObject({ threshold: 12, alerts: { rise_pct: 35, every_months: 6 } });
     expect(saved[0].plan).toBeUndefined();
@@ -437,10 +439,11 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(use);
     fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
     fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ตั้งเอง" }));               // the full set of fields opens on request
     fireEvent.click(await screen.findByRole("button", { name: "ราคาลงเกิน 15%" }));
     fireEvent.click(screen.getByRole("button", { name: /ตั้งตามนี้/ }));
     fireEvent.click(await screen.findByRole("button", { name: "ยังไม่ตั้งแผน" }));
-    fireEvent.click(await screen.findByRole("button", { name: /ข้ามไปวันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /ดูผลเช็ก/ }));
     const card = await screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
     const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
     expect(saved[0]).toMatchObject({ idea_from: "other", idea_text: "ฟังจากงานสัมมนาของมหาวิทยาลัย" });
@@ -465,10 +468,11 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(await screen.findByRole("button", { name: "คนรู้จักบอก" }));
     fireEvent.click(await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" }));
     fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ตั้งเอง" }));               // the full set of fields opens on request
     fireEvent.click(await screen.findByRole("button", { name: "ราคาลงเกิน 15%" }));
     fireEvent.click(screen.getByRole("button", { name: /ตั้งตามนี้/ }));
     fireEvent.click(await screen.findByRole("button", { name: "ขอคุยกับผู้แนะนำ" }));
-    fireEvent.click(await screen.findByRole("button", { name: /ข้ามไปวันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /ดูผลเช็ก/ }));
     const card = await screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
     expect(JSON.parse(localStorage.getItem("tiny.notes") ?? "[]")[0]).toMatchObject({ ticker: "AOT", amount: 40000 });
     // The card shows the share of the money, never the loss in baht.
@@ -504,6 +508,32 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(screen.getByRole("button", { name: "ให้ AI อ่านข่าว" }));
     await waitFor(() => expect(screen.getAllByRole("article", { name: "ผลเช็กเหตุผลของ AOT" })).toHaveLength(2));
     expect(sent.filter((call) => call.url === "/api/tiny/check").pop()!.body.ai_key).toBe(OWN_KEY);
+  });
+
+  it("offers one recommended setting for when to come back, and saves it in one press", async () => {
+    fakeBackend();
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "คนรู้จักบอก" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ปันผลน่าสนใจ" }));
+    fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    const use = await screen.findByRole("button", { name: /ใช้ค่าที่แนะนำ/ });
+    // The sentence names the figure behind the reason, in plain words.
+    expect(document.querySelector(".tn-rule-plain")?.textContent).toContain("ราคาลงเกิน 15% นับจากวันที่ซื้อ หรือ ปันผลต่อหุ้นเปลี่ยน");
+    expect(screen.queryByLabelText(/ราคาลงเกินกี่เปอร์เซ็นต์/)).toBeNull();          // the fields stay folded
+    fireEvent.click(use);
+    fireEvent.click(await screen.findByRole("button", { name: "กลับมาทบทวนเองก่อน" }));
+    await screen.findByRole("button", { name: /ดูผลเช็ก/ });
+    const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]")[0];
+    expect(saved).toMatchObject({ threshold: 15, alerts: { evidence: true, news: false, rise_pct: null, every_months: null } });
+    // After the card, the next thing to do leads and another day is a side road.
+    fireEvent.click(screen.getByRole("button", { name: /ดูผลเช็ก/ }));
+    await screen.findByRole("article", { name: "ผลเช็กเหตุผลของ AOT" });
+    expect(screen.getByRole("button", { name: /จดหุ้นตัวใหม่/ }).className).toContain("tn-btn-primary");
+    expect(screen.queryByRole("button", { name: /ดูผลเช็ก/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "ลองดูผลของวันอื่น" }));
+    expect(screen.getByRole("button", { name: /ดูผลเช็ก/ })).toBeTruthy();
   });
 
   it("takes a pasted post apart by rule first, by AI only when asked, and never calls it true or false", async () => {

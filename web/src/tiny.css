@@ -1351,6 +1351,23 @@
   .tn-home .tn-layout {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   }
+  /* The chat alone, at a width that reads like a chat, until the visitor opens the panel behind it. */
+  .tn-layout[data-view][data-behind="false"] .tn-side {
+    display: none;
+  }
+  .tn-home .tn-layout[data-behind="false"] {
+    grid-template-columns: minmax(0, 46rem);
+    justify-content: center;
+  }
+}
+/* Narrow screens switch panes with the row above the chat, so this button is for wide ones only. */
+.tn-guide-behind {
+  display: none;
+}
+@container app (min-width: 60rem) {
+  .tn-guide-behind {
+    display: inline-flex;
+  }
 }
 
 /* ---------- Behind the scenes ---------- */
@@ -2740,4 +2757,15 @@
 .tn-post-group[data-kind="unsorted"] q,
 .tn-post-group[data-kind="missing"] li {
   color: var(--color-muted);
+}
+
+/* The recommended setting of the rule step, said as one sentence. */
+.tn-rule-plain {
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+  color: var(--color-muted);
+}
+.tn-rule-plain b {
+  font-weight: 600;
+  color: var(--color-ink);
 }

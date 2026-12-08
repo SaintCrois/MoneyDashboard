@@ -95,7 +95,7 @@ npm run dev
 
 ```sh
 cd server && ../.venv/bin/python -m pytest -q          # หลังบ้าน 273 ข้อ
-cd web && npm test                                     # หน้าเว็บ 30 ข้อ
+cd web && npm test                                     # หน้าเว็บ 31 ข้อ
 cd web && npm run build
 ```
 

@@ -19,6 +19,9 @@ import { PostBreakdown, samplePost, touchedOptions } from "./PostSplit";
  * typed words, and the result is one small card. Anything bigger opens as a web page.
  */
 
+/** The per-share figure each number-based reason is checked on, in everyday words. */
+const FIGURE_NAME: Record<string, string> = { dividend: "ปันผลต่อหุ้น", cheap_pe: "กำไรต่อหุ้น", cheap_pbv: "มูลค่าทางบัญชีต่อหุ้น" };
+
 export const OPENING: Msg[] = [
   {
     id: 1,
@@ -81,6 +84,10 @@ export function Chat({
   const [postSplit, setPostSplit] = useState<PostSplit | null>(null);
   const [postBusy, setPostBusy] = useState(false);
   const [postProblem, setPostProblem] = useState("");
+  /** The rule step offers one recommended setting; the full set of fields opens only on request. */
+  const [ruleOpen, setRuleOpen] = useState(false);
+  /** After a check, trying another day is a side road, so its field stays folded until asked for. */
+  const [dayOpen, setDayOpen] = useState(false);
   const [matchOpen, setMatchOpen] = useState(false);
   // The levels are typed, so they are kept as text; the numbers below are null while a field is not usable.
   const [dropText, setDropText] = useState("");
@@ -370,6 +377,11 @@ export function Chat({
   }
 
   const kindOf = (reason: NotedReason) => options?.find((option) => option.id === reason.id)?.kind;
+  /** The figure behind the reasons the user picked, named: "ปันผลต่อหุ้นเปลี่ยน", not "the reason's number". */
+  function figureLabel(): string {
+    const names = picked.map((reason) => FIGURE_NAME[reason.id]).filter(Boolean);
+    return names.length ? `${[...new Set(names)].join(" หรือ ")}เปลี่ยน` : "ตัวเลขของเหตุผลเปลี่ยน";
+  }
 
   function confirmReasons() {
     if (!picked.length) return;
@@ -391,8 +403,8 @@ export function Chat({
       {
         from: "tiny",
         kind: "text",
-        text: "อะไรจะทำให้เหตุผลนี้ไม่จริง และให้ไทนี่กลับมาเมื่อไร",
-        sub: "เลือกได้หลายอย่าง ราคาลงเป็นแค่สัญญาณหนึ่ง เหตุผลอาจเปลี่ยนโดยที่ราคายังไม่ลงก็ได้",
+        text: "ถ้าเกิดอะไรขึ้น คุณจะกลับมาดูว่าเหตุผลนี้ยังจริงอยู่ไหม",
+        sub: "ไทนี่จะทักคุณเมื่อเรื่องนั้นเกิด ราคาลงเป็นแค่เรื่องหนึ่ง เหตุผลอาจเปลี่ยนโดยที่ราคายังไม่ลงก็ได้",
       },
     );
     setStep("rule");
@@ -410,7 +422,7 @@ export function Chat({
       typed: typedSignal || null,
     };
     const said: Record<ExtraSignal, string> = {
-      evidence: "ตัวเลขของเหตุผลเปลี่ยน",
+      evidence: figureLabel(),
       news: "มีข่าวที่เกี่ยวกับเหตุผล",
       rise: `ราคาขึ้นเกิน ${risePct}%`,
       time: `ครบทุก ${months} เดือน`,
@@ -569,6 +581,8 @@ export function Chat({
     setPostText("");
     setPostSplit(null);
     setPostProblem("");
+    setRuleOpen(false);
+    setDayOpen(false);
     setDraft(null);
     setStage("holding");
     setPicked([]);
@@ -859,21 +873,38 @@ export function Chat({
     const flip = (key: ExtraSignal) => setExtras((now) => (now.includes(key) ? now.filter((k) => k !== key) : [...now, key]));
     const plain = EXTRA_SIGNALS.filter((signal) => (signal.key === "evidence" && hasMetric) || (signal.key === "news" && hasNews));
     const levelled = EXTRA_SIGNALS.filter((signal) => signal.key === "rise" || signal.key === "time");
-    controls = (
+    const labelOf = (signal: (typeof EXTRA_SIGNALS)[number]) => (signal.key === "evidence" ? figureLabel() : signal.label);
+    const recommended = [`ราคาลงเกิน ${THRESHOLDS[1]}% นับจาก${words.day}`, ...plain.filter((signal) => extras.includes(signal.key)).map(labelOf)];
+    controls = !ruleOpen ? (
+      <div className="tn-stack">
+        <p className="tn-rule-plain">
+          <Phrases text="ไทนี่จะทักคุณเมื่อ" /> <b>{recommended.join(" หรือ ")}</b>
+        </p>
+        <div className="tn-row">
+          <button type="button" className="tn-btn tn-btn-primary" onClick={() => confirmRule(THRESHOLDS[1], extras, "")}>
+            ใช้ค่าที่แนะนำ
+            <ArrowRight aria-hidden size={16} />
+          </button>
+          <button type="button" className="tn-btn tn-btn-ghost" onClick={() => setRuleOpen(true)}>
+            ตั้งเอง
+          </button>
+        </div>
+      </div>
+    ) : (
       <div className="tn-stack">
         {plain.length ? (
           <div className="tn-chips tn-chips-mid" role="group" aria-label="สิ่งที่จะทำให้เหตุผลไม่จริง">
-            <span className="tn-ask">เหตุผลไม่จริงเมื่อ</span>
+            <span className="tn-ask">ทักเมื่อ</span>
             {plain.map((signal) => (
               <button key={signal.key} type="button" className="tn-chip" aria-pressed={extras.includes(signal.key)} title={signal.hint} onClick={() => flip(signal.key)}>
-                {signal.label}
+                {labelOf(signal)}
               </button>
             ))}
           </div>
         ) : null}
         <div className="tn-row tn-row-mid">
           <label className="tn-say">
-            กลับมาเมื่อราคาลงเกิน
+            ทักเมื่อราคาลงเกิน
             <input
               type="text"
               inputMode="decimal"
@@ -902,7 +933,7 @@ export function Chat({
           </div>
         </div>
         <div className="tn-chips tn-chips-mid" role="group" aria-label="จังหวะอื่นที่อยากให้ไทนี่กลับมา เลือกหรือไม่เลือกก็ได้">
-          <span className="tn-ask">หรือเมื่อ</span>
+          <span className="tn-ask">หรือทักเมื่อ</span>
           {levelled.map((signal) => {
             const on = extras.includes(signal.key);
             // The two signals with a level show it as a field once chosen, so the number can be typed.
@@ -955,7 +986,7 @@ export function Chat({
           </button>
         </div>
         <p className="tn-hint" role={problem ? "status" : undefined}>
-          {problem || "ตัวเลขทุกช่องพิมพ์เองได้ ข้อที่พิมพ์เป็นข้อความ ไทนี่เก็บไว้ให้เห็นทุกครั้งที่เช็ก แต่ยังเฝ้าดูให้ไม่ได้"}
+          {problem || "ข้อที่พิมพ์เป็นข้อความ ไทนี่เก็บไว้ให้เห็นทุกครั้งที่เช็ก แต่ยังเฝ้าดูให้ไม่ได้"}
         </p>
       </div>
     );
@@ -987,33 +1018,47 @@ export function Chat({
       </div>
     );
   } else if ((step === "saved" || step === "checked" || step === "checking") && note && stock) {
-    controls = (
-      <div className="tn-row">
+    const dayField = (
+      <>
         <label className="tn-field">
-          <span>ข้ามไปวันที่</span>
+          <span>{step === "checked" ? "ดูผลของวันที่" : "ข้ามไปวันที่"}</span>
           <input type="date" value={asOf} min={note.bought_on} max={lastDay} onChange={(e) => setAsOf(e.target.value)} />
         </label>
-        <button type="button" className="tn-btn tn-btn-primary" disabled={!asOf || step === "checking"} onClick={runCheck}>
-          {step === "checking" ? "กำลังเช็ก" : "ข้ามไปวันนี้"}
+        <button type="button" className={`tn-btn ${step === "checked" ? "tn-btn-ghost" : "tn-btn-primary"}`} disabled={!asOf || step === "checking"} onClick={runCheck}>
+          {step === "checking" ? "กำลังเช็ก" : "ดูผลเช็ก"}
           <ArrowRight aria-hidden size={16} />
         </button>
-        {step === "checked" ? (
-          <button type="button" className="tn-btn tn-btn-ghost" onClick={restart}>
-            <RotateCcw aria-hidden size={16} />
-            จดหุ้นตัวใหม่
-          </button>
-        ) : null}
-        <p className="tn-hint">
-          <Phrases
-            text={
-              stock.window.end > note.bought_on
-                ? `ใส่ ${thaiDate(stock.window.end)} ไว้ให้ก่อน เป็นวันที่ ${stock.ticker} ลงถึงจุดต่ำสุดของช่วงนั้น จะเลือกวันอื่นก็ได้ ระบบคิดใหม่ทุกครั้ง`
-                : `เลือกวันไหนก็ได้หลัง${stageWords(note.stage).day} ระบบคิดใหม่ทุกครั้ง`
-            }
-          />
-        </p>
-      </div>
+      </>
     );
+    controls =
+      step === "checked" ? (
+        // The card is on screen: what comes next leads, and trying another day is a side road.
+        <div className="tn-stack">
+          <div className="tn-row">
+            <button type="button" className="tn-btn tn-btn-primary" onClick={restart}>
+              <RotateCcw aria-hidden size={16} />
+              จดหุ้นตัวใหม่
+            </button>
+            <button type="button" className="tn-btn tn-btn-ghost" aria-expanded={dayOpen} onClick={() => setDayOpen((open) => !open)}>
+              ลองดูผลของวันอื่น
+            </button>
+          </div>
+          {dayOpen ? <div className="tn-row">{dayField}</div> : null}
+        </div>
+      ) : (
+        <div className="tn-row">
+          {dayField}
+          <p className="tn-hint">
+            <Phrases
+              text={
+                stock.window.end > note.bought_on
+                  ? `ใส่ ${thaiDate(stock.window.end)} ไว้ให้ก่อน เป็นวันที่ ${stock.ticker} ลงถึงจุดต่ำสุดของช่วงนั้น จะเลือกวันอื่นก็ได้`
+                  : `เลือกวันไหนก็ได้หลัง${stageWords(note.stage).day}`
+              }
+            />
+          </p>
+        </div>
+      );
   }
 
   return (

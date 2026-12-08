@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Play, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, PanelRight, Play, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { Mascot } from "../Mascot";
 import { SIMULATED_NOTE, type Step } from "./model";
@@ -20,12 +20,12 @@ export const GUIDE = [
   },
   {
     label: "บอกว่าอะไรจะทำให้เหตุผลไม่จริง และแผนของคุณ",
-    todo: "เลือกสิ่งที่จะทำให้เหตุผลไม่จริง ใส่ระดับราคาลง กด\u00a0ตั้งตามนี้ แล้วเลือกแผนของคุณ",
+    todo: "กด\u00a0ใช้ค่าที่แนะนำ หรือตั้งเอง แล้วเลือกแผนของคุณ",
     why: "ตั้งไว้ตอนใจยังนิ่ง จะได้ไม่ต้องตัดสินใจตอนตกใจ",
   },
   {
     label: "ข้ามไปวันที่สัญญาณเกิด แล้วอ่านผล",
-    todo: "กด\u00a0ข้ามไปวันนี้ ใต้แชต",
+    todo: "กด\u00a0ดูผลเช็ก ใต้แชต",
     why: "ของจริงไทนี่จะทักมาเองในวันนั้น ในต้นแบบนี้คุณกดข้ามวันเอง",
   },
 ];
@@ -45,6 +45,8 @@ export function GuideBar({
   step,
   playing,
   started,
+  behindOpen,
+  onBehind,
   onPlay,
   onRestart,
 }: {
@@ -52,6 +54,9 @@ export function GuideBar({
   playing: boolean;
   /** True when the chat holds more than its opening messages. */
   started: boolean;
+  /** Wide screens: whether the panel that shows what happens behind the chat is open. */
+  behindOpen: boolean;
+  onBehind: () => void;
   onPlay: () => void;
   onRestart: () => void;
 }) {
@@ -72,6 +77,10 @@ export function GuideBar({
           <p>ต้นแบบ {SIMULATED_NOTE}</p>
         </div>
         <div className="tn-guide-actions">
+          <button type="button" className="tn-btn tn-btn-glass tn-guide-behind" aria-pressed={behindOpen} onClick={onBehind}>
+            <PanelRight aria-hidden size={15} />
+            {behindOpen ? "ซ่อนเบื้องหลัง" : "ดูเบื้องหลัง"}
+          </button>
           <button type="button" className="tn-btn tn-btn-light" disabled={playing} onClick={onPlay}>
             <Play aria-hidden size={15} />
             {playing ? "กำลังเล่นตัวอย่าง" : "เล่นตัวอย่างให้ดู"}

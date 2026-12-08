@@ -20,7 +20,7 @@ export function typedLevel(text: string, limits: { min: number; max: number }, w
 /** The other signals a user can add when recording a purchase. Each is checked by code. */
 export const EXTRA_SIGNALS = [
   { key: "evidence", label: "ตัวเลขของเหตุผลเปลี่ยน", hint: "เช่น ปันผลต่อหุ้นหรือกำไรต่อหุ้นลดลง แม้ราคายังไม่ลง" },
-  { key: "news", label: "มีข่าวที่เกี่ยวกับเหตุผล", hint: "ข่าวใหม่ในเรื่องที่คุณจดไว้เป็นเหตุผล" },
+  { key: "news", label: "มีข่าวในเรื่องที่คุณจด", hint: "ข่าวใหม่ในเรื่องที่คุณจดไว้เป็นเหตุผล" },
   { key: "rise", label: "ราคาขึ้นเกินระดับที่ตั้ง", hint: "ตอนกำไรก็ควรถามว่าเหตุผลเดิมยังอยู่ไหม" },
   { key: "time", label: "ครบรอบตามเวลา", hint: "ทบทวนตามรอบ แม้ไม่มีอะไรเกิดขึ้น" },
 ] as const;

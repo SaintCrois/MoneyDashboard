@@ -42,6 +42,8 @@ export function TinyPage() {
   const [behind, setBehind] = useState<Behind>(EMPTY_BEHIND);
   const [calls, setCalls] = useState<Call[]>([]);
   const [view, setView] = useState<"chat" | "behind">("chat");
+  // Wide screens: the chat stands alone until someone asks to see what happens behind it.
+  const [behindOpen, setBehindOpen] = useStored<boolean>("tiny.behindOpen", false);
   const [run, setRun] = useState(0);
   const [auto, setAuto] = useState(false);
   const callId = useRef(1);
@@ -64,7 +66,15 @@ export function TinyPage() {
     <LoadGate>
       {(demo) => (
         <div className="tn tn-home">
-          <GuideBar step={behind.step} playing={auto} started={behind.started} onPlay={() => restart(true)} onRestart={() => restart(false)} />
+          <GuideBar
+            step={behind.step}
+            playing={auto}
+            started={behind.started}
+            behindOpen={behindOpen === true}
+            onBehind={() => setBehindOpen(behindOpen !== true)}
+            onPlay={() => restart(true)}
+            onRestart={() => restart(false)}
+          />
 
           <div className="tn-home-bar">
             <div className="tn-switch" role="group" aria-label="เลือกมุมที่จะดู">
@@ -84,7 +94,7 @@ export function TinyPage() {
             ) : null}
           </div>
 
-          <div className="tn-layout" data-view={view}>
+          <div className="tn-layout" data-view={view} data-behind={behindOpen === true}>
             <Chat
               key={run}
               demo={demo}
