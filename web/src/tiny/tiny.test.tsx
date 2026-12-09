@@ -4,8 +4,8 @@ import { safeUrl } from "../api";
 import { App } from "../App";
 import { useStored } from "../hooks";
 import { SettingsPage } from "../pages/Settings";
-import { TinyCheckPage, TinyNotesPage, TinyPage } from "../pages/Tiny";
-import { AI_KEY_STORE } from "./aiKey";
+import { TinyAlertsPage, TinyCheckPage, TinyNotesPage, TinyPage } from "../pages/Tiny";
+import { AI_KEY_STORE, looksLikeKey } from "./aiKey";
 import { AiBrief, HandoffPreview, ReasonRow } from "./CheckCard";
 import { moneyWithReasons, portfolioRows, recordSummary, sharedReasons, weightOf } from "./insight";
 import { FULL_CHECK_KEY, LEVEL_LIMITS, PORTFOLIO_KEY, typedLevel } from "./model";
@@ -117,6 +117,10 @@ function fakeBackend() {
           change_pct: -37,
           hit: true,
           crossed_on: "2026-02-13",
+          triggers: [
+            { key: "drop", label: `ราคาลงเกิน ${h.threshold}% นับจากวันที่ซื้อ`, state: "fired", when: "2026-02-13", detail: "" },
+            { key: "time", label: "ครบทุก 6 เดือน", state: "waiting", when: null, detail: "" },
+          ],
           bars: [{ key: "stock", label: h.ticker, pct: -37 }, { key: "market", label: "ตลาด (หุ้น 25 ตัวในไฟล์ราคา)", pct: -9.9 }],
           gaps: [{ key: "market", label: "เทียบกับตลาด", points: -27.1, text: "ลงมากกว่า 27.1 จุด" }],
           reasons: [{ id: "dividend", text: "ปันผลน่าสนใจ", kind: "metric", status: "same", status_label: "ยังไม่พบข้อมูลที่ขัดกับเหตุผลนี้" }],
@@ -461,6 +465,44 @@ describe("the chat, from picking a stock to the result card", () => {
     expect(card.textContent).toContain("นับจากวันที่คุณเริ่มดู ยังไม่ได้ซื้อ");
     expect(forStage("ราคาลงเกิน 15% นับจากวันที่ซื้อ", "watching")).toBe("ราคาลงเกิน 15% นับจากวันที่เริ่มดู");
     expect(forStage("ราคาลงเกิน 15% นับจากวันที่ซื้อ", "holding")).toBe("ราคาลงเกิน 15% นับจากวันที่ซื้อ");
+  });
+
+  it("asks whether the earlier reasons still hold when the stock was recorded before, and keeps them when they do", async () => {
+    fakeBackend();
+    const earlier = { id: "AOT-old", ticker: "AOT", name: "Airports of Thailand", bought_on: "2025-06-02", threshold: 15, created_at: "2026-12-01T00:00:00Z", seconds: 9,
+      reasons: [{ id: "business:tourism", text: "การท่องเที่ยวและการเดินทางกำลังฟื้น", typed: false }] };
+    localStorage.setItem("tiny.notes", JSON.stringify([earlier]));
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    await screen.findByRole("button", { name: /ใช้วันนี้/ });
+    expect(document.body.textContent).toContain("คุณเคยจด AOT ไว้แล้ว ตอนซื้อ 2 มิ.ย. 68");
+    fireEvent.click(screen.getByRole("button", { name: /ใช้วันนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "คิดและหาข้อมูลเอง" }));
+    expect(document.body.textContent).toContain("ตอนนี้เหตุผลเดิมยังอยู่ไหม");
+    fireEvent.click(await screen.findByRole("button", { name: "ยังอยู่ ใช้เหตุผลเดิม" }));
+    const kept = await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" });
+    expect(kept.getAttribute("aria-pressed")).toBe("true");                       // chosen for them, and they can still take it out
+    fireEvent.click(screen.getByRole("button", { name: /จดเหตุผลนี้/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "ใช้ค่าที่แนะนำ" }));
+    fireEvent.click(await screen.findByRole("button", { name: "กลับมาทบทวนเองก่อน" }));
+    await screen.findByRole("button", { name: /ดูผลเช็ก/ });
+    const saved = JSON.parse(localStorage.getItem("tiny.notes") ?? "[]");
+    expect(saved).toHaveLength(2);                                                  // a second purchase is a second record; the first is kept
+    expect(saved[0].reasons).toEqual(earlier.reasons);
+  });
+
+  it("starts from an empty list when the user says the reasons are new", async () => {
+    fakeBackend();
+    localStorage.setItem("tiny.notes", JSON.stringify([{ id: "AOT-old", ticker: "AOT", name: "Airports of Thailand", bought_on: "2026-01-05", threshold: 15,
+      created_at: "2026-12-01T00:00:00Z", seconds: 9, reasons: [{ id: "business:tourism", text: "การท่องเที่ยวและการเดินทางกำลังฟื้น", typed: false }] }]));
+    render(<TinyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "AOT" }));
+    fireEvent.click(await screen.findByRole("button", { name: /ใช้วันนี้/ }));
+    expect(document.body.textContent).toContain("วันเดียวกับที่จดไว้ก่อนหน้า รอบนี้จะใช้แทนของเดิม");
+    fireEvent.click(await screen.findByRole("button", { name: "คิดและหาข้อมูลเอง" }));
+    fireEvent.click(await screen.findByRole("button", { name: "มีเหตุผลใหม่" }));
+    const option = await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" });
+    expect(option.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("takes where the idea came from in the user's own words when no offered answer fits", async () => {
@@ -826,5 +868,36 @@ describe("the dashboard of recorded stocks", () => {
     expect(document.body.textContent).toContain("ถึงครั้งแรก 13 ก.พ. 69");
     expect(document.body.textContent).toContain("ข่าวของหุ้นที่จด");
     expect(document.body.textContent).toContain("ไม่ได้เรียก AI");
+  });
+});
+
+describe("the alerts page", () => {
+  it("lists the messages Tiny would have sent for the recorded stocks, newest first, and says nothing is connected yet", async () => {
+    const calls = fakeBackend();
+    localStorage.setItem("tiny.notes", JSON.stringify([{ id: "AOT-1", ticker: "AOT", name: "Airports of Thailand", bought_on: "2026-01-05", threshold: 15,
+      created_at: "2026-12-04T00:00:00Z", seconds: 12, reasons: [{ id: "dividend", text: "ปันผลน่าสนใจ", typed: false }] }]));
+    render(<TinyAlertsPage />);
+    await screen.findByRole("region", { name: "ข้อความที่ไทนี่จะส่ง" });
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("ตัวอย่าง ยังไม่ได้ต่อจริง");
+    expect(text).toContain("ไทนี่จะทักคุณแล้ว 1 ครั้ง");
+    expect(text).toContain("ราคาลงเกิน 15% นับจากวันที่ซื้อ");
+    expect(text).toContain("เหตุผลที่คุณจดไว้: ปันผลน่าสนใจ ยังจริงอยู่ไหม");
+    expect(text).toContain("ไม่แนะนำให้ซื้อ ขาย หรือถือ");
+    expect(calls.some((call) => call.includes("/api/tiny/check"))).toBe(false);
+  });
+
+  it("points to the chat when nothing is recorded", async () => {
+    fakeBackend();
+    render(<TinyAlertsPage />);
+    expect(await screen.findByText("ยังไม่มีอะไรให้แจ้งเตือน")).toBeTruthy();
+  });
+});
+
+describe("the shape of a visitor's own key", () => {
+  it("accepts newer keys that carry a dot, and still refuses spaces", () => {
+    expect(looksLikeKey("AQ.made-up-key-for-tests-only-0002")).toBe(true);
+    expect(looksLikeKey("  made-up-key-for-tests-only-0001  ")).toBe(true);   // stray spaces around it are trimmed
+    expect(looksLikeKey("made up key with spaces 0001")).toBe(false);
   });
 });

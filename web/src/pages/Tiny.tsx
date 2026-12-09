@@ -8,6 +8,7 @@ import { Chat } from "../tiny/Chat";
 import { CheckCard, DataPill, TraceList } from "../tiny/CheckCard";
 import { GuideBar, RESTART_HINT } from "../tiny/GuideBar";
 import { Overview } from "../tiny/Overview";
+import { Alerts } from "../tiny/Alerts";
 import { NewsCollector } from "../tiny/NewsCollector";
 import { SourcePicker } from "../tiny/SourcePicker";
 import { type Behind, type Call, type CardPart, EMPTY_BEHIND, FULL_CHECK_KEY, type FullCheck, OUTLETS_KEY, type Portfolio, PORTFOLIO_KEY, SHOW_PART_EVENT, type LastCheck, SIMULATED_NOTE } from "../tiny/model";
@@ -111,6 +112,18 @@ export function TinyPage() {
         </div>
       )}
     </LoadGate>
+  );
+}
+
+export function TinyAlertsPage() {
+  return (
+    <div className="tn">
+      <header className="tn-head">
+        <h1>แจ้งเตือน</h1>
+        <p>เมื่อสัญญาณที่คุณตั้งไว้เกิดขึ้น ไทนี่จะส่งข้อความหา ให้กลับมาดูว่าเหตุผลที่จดไว้ยังจริงอยู่ไหม</p>
+      </header>
+      <Alerts />
+    </div>
   );
 }
 
@@ -374,7 +387,7 @@ export function TinyHowPage() {
         <p className="tn-fine">{SIMULATED_NOTE} และการที่ไทนี่ทักมาเองเมื่อสัญญาณเกิด ซึ่งในต้นแบบผู้ใช้กดข้ามวันเอง</p>
         <p className="tn-fine">
           หน้าอื่นของ WhyMove ซึ่งเป็นระบบตามข่าวข้างหลังไทนี่: <a href="#/news">ข่าววันนี้</a>{" "}
-          <a href="#/alerts">แจ้งเตือน</a> <a href="#/settings">ตั้งค่า</a>
+          <a href="#/settings">ตั้งค่า</a>
         </p>
       </section>
     </div>

@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Building2, LayoutDashboard, ListChecks, MessageCircle, Monitor, Settings, Smartphone } from "lucide-react";
+import { Bell, Building2, LayoutDashboard, ListChecks, MessageCircle, Monitor, Settings, Smartphone } from "lucide-react";
 import { type Level } from "./api";
 import { useRoute, useStored } from "./hooks";
 import { StockPage } from "./pages/Stock";
 import { NewsPage } from "./pages/News";
-import { AlertsPage } from "./pages/Alerts";
 import { SettingsPage } from "./pages/Settings";
-import { TinyCheckPage, TinyHowPage, TinyNotesPage, TinyPage, TinyTrinityPage } from "./pages/Tiny";
+import { TinyAlertsPage, TinyCheckPage, TinyHowPage, TinyNotesPage, TinyPage, TinyTrinityPage } from "./pages/Tiny";
 import { Mascot } from "./Mascot";
 import { isNote } from "./tinyApi";
 
@@ -25,15 +24,17 @@ function recordedTickers(): string[] {
 
 // The menu has two groups. First what a user of Tiny needs: the chat, their dashboard, settings.
 // Then the pages that show how the product works, for people judging it. The older WhyMove pages
-// (today's news, alerts) are still at #/news and #/alerts and are linked from the "ระบบ" page.
+// (today's news) is still at #/news and is linked from the "ระบบ" page. On a phone the bottom bar
+// holds five places at most, so "ระบบ" stays in the side menu only; the chat's "ดูเบื้องหลัง" links to it.
 const NAV = [
   { key: "", label: "ไทนี่", icon: MessageCircle, group: "user" },
   { key: "notes", label: "ภาพรวม", icon: LayoutDashboard, group: "user" },
+  { key: "alerts", label: "แจ้งเตือน", icon: Bell, group: "user" },
   { key: "settings", label: "ตั้งค่า", icon: Settings, group: "user" },
   { key: "trinity", label: "Trinity", icon: Building2, group: "judge" },
   { key: "how", label: "ระบบ", icon: ListChecks, group: "judge" },
 ];
-const DOCK = NAV;
+const DOCK = NAV.filter((item) => item.key !== "how");
 
 /** Desktop or phone-width preview of the app, for the demo. */
 function DeviceSwitch({ device, onChange }: { device: string; onChange: (d: string) => void }) {
@@ -82,7 +83,7 @@ export function App() {
   } else if (section === "news") {
     page = <NewsPage level={level} holdings={holdings} />;
   } else if (section === "alerts") {
-    page = <AlertsPage holdings={holdings} />;
+    page = <TinyAlertsPage />;
   } else if (section === "settings") {
     page = <SettingsPage level={level} onLevel={setLevel} />;
   } else if (section === "notes" || section === "holdings") {
@@ -141,7 +142,7 @@ export function App() {
             ) : null}
             {home ? null : <div className="page">{page}</div>}
             <p className="disclaimer">
-              ไทนี่ช่วยให้ทบทวนเหตุผลของตัวเอง และ WhyMove ช่วยให้เห็นว่าข่าวเกี่ยวกับหุ้นยังไง ทั้งสองอย่างไม่ได้แนะนำให้ซื้อ ขาย หรือถือ ตอนนี้ระบบจับคู่ข่าวจากคำที่อยู่ในข่าว ยังไม่ได้ใช้ AI
+              ไทนี่ช่วยให้ทบทวนเหตุผลของตัวเอง และ WhyMove ช่วยให้เห็นว่าข่าวเกี่ยวกับหุ้นยังไง ทั้งสองอย่างไม่ได้แนะนำให้ซื้อ ขาย หรือถือ ระบบจับคู่ข่าวจากคำที่อยู่ในข่าว และใช้ AI อ่านเฉพาะเมื่อคุณกดขอ
             </p>
           </main>
 

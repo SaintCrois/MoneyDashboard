@@ -5,7 +5,7 @@ import { useStored } from "../hooks";
 import { checkProblem, forStage, stageWords, thaiDate, tinyApi, type AiAsk, type AiSession, type CheckResult, type Demo, type DemoStock, type IdeaFrom, type Note, type NoteAlerts, type NotedReason, type NotePlan, type PageRead, type PostSplit, type ReasonOption, type Stage } from "../tinyApi";
 import { AiAccess } from "./AiAccess";
 import { CheckCard, DataPill, HandoffPreview } from "./CheckCard";
-import { moneyWithReasons, portfolioRows, readNotes, weightOf } from "./insight";
+import { latestRecords, moneyWithReasons, portfolioRows, readNotes, weightOf } from "./insight";
 import { AUTO_BEAT_MS, type Behind, type Call, DEFAULT_MONTHS, DEFAULT_RISE_PCT, EXTRA_SIGNALS, type ExtraSignal, FULL_CHECK_KEY, type Holding, IDEA_LABEL, IDEA_SOURCES, type LastCheck, LEVEL_LIMITS, type Msg, OUTLETS_KEY, PLAN_CHOICES, planText, type Portfolio, PORTFOLIO_KEY, SAMPLE_AMOUNTS, type Step, THRESHOLDS, typedLevel, type Without } from "./model";
 import { Phrases } from "./Phrases";
 import { PortfolioList, PortfolioShot, SAMPLE_NOTE } from "./Portfolio";
@@ -76,6 +76,10 @@ export function Chat({
   /** Where the idea came from in the user's own words, when none of the offered answers fits. */
   const [ideaTyped, setIdeaTyped] = useState("");
   const [picked, setPicked] = useState<NotedReason[]>([]);
+  /** The latest earlier record of the stock being recorded, when there is one. */
+  const [prior, setPrior] = useState<Note | null>(null);
+  /** True while Tiny waits for the answer to "do the earlier reasons still hold?". */
+  const [carryAsk, setCarryAsk] = useState(false);
   const [typed, setTyped] = useState("");
   /** Options the model said are close to what the user typed. The user still decides. */
   const [suggested, setSuggested] = useState<string[]>([]);
@@ -215,6 +219,9 @@ export function Chat({
     setOptions(null);
     setPicked([]);
     setSuggested([]);
+    setCarryAsk(false);
+    const before = latestRecords(readNotes()).find((record) => record.ticker === choice.ticker) ?? null;
+    setPrior(before);
     timed(
       `GET /api/tiny/reasons/${choice.ticker}`,
       () => tinyApi.reasons(choice.ticker),
@@ -224,6 +231,16 @@ export function Chat({
       .catch(() => mine === choiceNo.current && setOptions([]));
     push(
       { from: "me", kind: "text", text: choice.ticker },
+      ...(before
+        ? [
+            {
+              from: "tiny",
+              kind: "text",
+              text: `คุณเคยจด ${choice.ticker} ไว้แล้ว ตอน${before.stage === "watching" ? "เริ่มดู" : "ซื้อ"} ${thaiDate(before.bought_on)}`,
+              sub: `เหตุผลที่จดไว้: ${before.reasons.map((reason) => reason.text).join(" กับ ") || "ไม่ได้จด"} เดี๋ยวไทนี่จะถามว่าเหตุผลเดิมยังอยู่ไหม`,
+            } as Without<Msg, "id" | "at">,
+          ]
+        : []),
       {
         from: "tiny",
         kind: "text",
@@ -238,7 +255,15 @@ export function Chat({
     if (!bought || !stock) return;
     push(
       { from: "me", kind: "text", text: stage === "watching" ? `ยังไม่ซื้อ เริ่มดู ${thaiDate(bought)}` : `ซื้อ ${thaiDate(bought)}` },
-      { from: "tiny", kind: "text", text: `ได้ไอเดียเรื่อง ${stock.ticker} มาจากไหน`, sub: "ตอบตามจริงได้เลย ไทนี่ไม่ตัดสิน" },
+      {
+        from: "tiny",
+        kind: "text",
+        text: `ได้ไอเดียเรื่อง ${stock.ticker} มาจากไหน`,
+        sub:
+          prior && prior.bought_on === bought
+            ? `วันเดียวกับที่จดไว้ก่อนหน้า รอบนี้จะใช้แทนของเดิม ตอบตามจริงได้เลย ไทนี่ไม่ตัดสิน`
+            : "ตอบตามจริงได้เลย ไทนี่ไม่ตัดสิน",
+      },
     );
     setStep("idea");
   }
@@ -272,6 +297,15 @@ export function Chat({
 
   /** Tiny's question for the user's own reasons. */
   function askReasons(fromOthers: boolean): Without<Msg, "id" | "at"> {
+    if (prior && prior.reasons.length) {
+      setCarryAsk(true);
+      return {
+        from: "tiny",
+        kind: "text",
+        text: `รอบก่อนคุณจดว่า ${prior.reasons.map((reason) => reason.text).join(" กับ ")} ตอนนี้เหตุผลเดิมยังอยู่ไหม`,
+        sub: "ถ้ายังอยู่ ไทนี่เลือกข้อเดิมไว้ให้ ข้อไหนไม่จริงแล้วกดออกได้",
+      };
+    }
     return {
       from: "tiny",
       kind: "text",
@@ -360,11 +394,24 @@ export function Chat({
     const ask = askReasons(true);
     push(
       ...(postSplit ? [] : [{ from: "me", kind: "text", text: "ข้าม" } as Without<Msg, "id" | "at">]),
-      touched.length && ask.kind === "text"
+      touched.length && ask.kind === "text" && !(prior && prior.reasons.length)
         ? { ...ask, sub: "ข้อที่มีขอบสีคือเรื่องที่โพสต์พูดถึง เลือกเฉพาะข้อที่คุณเชื่อเอง ไม่ใช่แค่ที่โพสต์บอก จะพิมพ์เองก็ได้" }
         : ask,
     );
     setStep("reasons");
+  }
+
+  /** The answer to "do the earlier reasons still hold?". Either way the user can still change the list. */
+  function answerCarry(still: boolean) {
+    if (!prior) return;
+    setCarryAsk(false);
+    if (still) setPicked(prior.reasons);
+    push(
+      { from: "me", kind: "text", text: still ? "ยังอยู่" : "มีเหตุผลใหม่" },
+      still
+        ? { from: "tiny", kind: "text", text: "เลือกเหตุผลเดิมไว้ให้แล้ว", sub: "ข้อไหนไม่จริงแล้วกดออก หรือเพิ่มข้อใหม่ได้" }
+        : { from: "tiny", kind: "text", text: stage === "watching" ? "รอบนี้สนใจเพราะอะไร เลือกได้หลายข้อ" : "รอบนี้ซื้อเพราะอะไร เลือกได้หลายข้อ", sub: "ทุกข้อที่ให้เลือก ไทนี่เช็กให้ได้ จะพิมพ์เหตุผลของตัวเองก็ได้" },
+    );
   }
 
   function toggle(option: ReasonOption) {
@@ -630,6 +677,8 @@ export function Chat({
     setDraft(null);
     setStage("holding");
     setPicked([]);
+    setPrior(null);
+    setCarryAsk(false);
     setTyped("");
     setSuggested([]);
     setMatchOpen(false);
@@ -652,6 +701,10 @@ export function Chat({
       else if (step === "bought") confirmBought();
       else if (step === "idea") chooseIdea("self");
       else if (step === "reasons") {
+        if (carryAsk) {
+          answerCarry(true);
+          return;
+        }
         if (options === null) return;
         if (!options.length) onAutoDone();
         else if (!picked.length) setPicked(options.slice(0, 2).map((o) => ({ id: o.id, text: o.text, typed: false })));
@@ -663,7 +716,7 @@ export function Chat({
     }, AUTO_BEAT_MS);
     return () => window.clearTimeout(beat);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [auto, step, options, picked.length, asOf]);
+  }, [auto, step, options, picked.length, asOf, carryAsk]);
 
   const lastCardId = [...msgs].reverse().find((msg) => msg.kind === "card")?.id;
 
@@ -833,6 +886,17 @@ export function Chat({
             <ArrowRight aria-hidden size={16} />
           </button>
         </div>
+      </div>
+    );
+  } else if (step === "reasons" && carryAsk) {
+    controls = (
+      <div className="tn-chips" role="group" aria-label="เหตุผลเดิมยังอยู่ไหม">
+        <button type="button" className="tn-btn tn-btn-primary" onClick={() => answerCarry(true)}>
+          ยังอยู่ ใช้เหตุผลเดิม
+        </button>
+        <button type="button" className="tn-btn tn-btn-ghost" onClick={() => answerCarry(false)}>
+          มีเหตุผลใหม่
+        </button>
       </div>
     );
   } else if (step === "reasons") {
