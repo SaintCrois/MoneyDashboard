@@ -67,3 +67,11 @@ def test_the_check_carries_the_announced_results(client):
     told = answer.json()["fundamentals"]
     assert told["available"] is True and [item["period"] for item in told["items"]] == ["ไตรมาส 1/69"]
     assert told["items"][0]["state_label"] == "กำไรลดลงเกิน 20%"
+
+
+def test_a_change_under_the_threshold_still_says_which_way_it_went():
+    from app.services.fundamentals import state_label
+    assert state_label({"state": "same", "change_pct": -12.64}) == "กำไรลดลง ไม่ถึงเกณฑ์เตือน 20%"
+    assert state_label({"state": "same", "change_pct": 5.0}) == "กำไรเพิ่มขึ้นเล็กน้อย"
+    assert state_label({"state": "same", "change_pct": 0}) == "กำไรใกล้เคียงปีก่อน"
+    assert state_label({"state": "down", "change_pct": -30.0}) == "กำไรลดลงเกิน 20%"

@@ -124,6 +124,18 @@ STATE_LABELS = {
 }
 
 
+def state_label(item: dict) -> str:
+    """The short label shown next to a result. A change under the threshold still says which way it went,
+    so the label never reads "about the same" next to a sentence that says the profit fell 12%."""
+    pct = item.get("change_pct")
+    if item["state"] == "same" and pct is not None:
+        if pct < 0:
+            return f"กำไรลดลง ไม่ถึงเกณฑ์เตือน {CHANGE_PCT:g}%"
+        if pct > 0:
+            return "กำไรเพิ่มขึ้นเล็กน้อย"
+    return STATE_LABELS[item["state"]]
+
+
 def summary(ticker: str, start: date, end: date) -> dict:
     """Results the company announced between two days, newest first, and how many mark a change."""
     mine = [row for row in load_results() if row["ticker"] == ticker.upper()]
@@ -131,7 +143,7 @@ def summary(ticker: str, start: date, end: date) -> dict:
         return {"available": False, "items": [], "flagged": 0, "note": NO_DATA}
     items = [describe(row) for row in mine if start <= row["announced"] <= end]
     for item in items:
-        item["state_label"] = STATE_LABELS[item["state"]]
+        item["state_label"] = state_label(item)
     items.reverse()
     return {"available": True, "items": items, "flagged": sum(item["state"] in ("down", "loss") for item in items),
             "threshold_pct": CHANGE_PCT, "note": NOTE}
