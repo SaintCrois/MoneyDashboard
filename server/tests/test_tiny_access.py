@@ -169,6 +169,14 @@ def test_a_key_of_the_wrong_shape_is_refused_before_anything_runs(client, monkey
     assert seen == [] and calls == []
 
 
+def test_a_key_with_a_dot_builds_a_model_of_its_own():
+    # The real builder, not a stand-in: a key it refuses would be dropped without a word.
+    from app.services.tiny_ai import gemini_with_key
+    model = gemini_with_key("AQ.made-up-key-for-tests-only-0003")
+    assert model is not None and model.own_key is True
+    assert gemini_with_key("has spaces in the middle of it 123456") is None
+
+
 def test_a_key_with_a_dot_is_accepted(client, monkeypatch):
     # Newer Google AI Studio keys carry a dot, like "AQ." followed by the rest.
     calls, seen = [], []

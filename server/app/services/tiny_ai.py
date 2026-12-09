@@ -370,7 +370,8 @@ def _gemini_schema(schema: dict) -> dict:
 
 
 # The shape of a provider key a visitor may bring. Checked before the key is used anywhere.
-OWN_KEY_SHAPE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+# Newer Google AI Studio keys carry a dot ("AQ." and the rest). Keep in step with OwnKey in app/api/tiny.py.
+OWN_KEY_SHAPE = re.compile(r"^[A-Za-z0-9._\-]{20,200}$")
 # The model a visitor's own key is used with when the server names none.
 OWN_KEY_MODEL = "gemini-3.5-flash-lite"
 
