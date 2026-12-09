@@ -1828,7 +1828,7 @@
 .tn-fm-name .tn-pill {
   flex: none;
   padding-block: 0;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 .tn-fm-text {
   font-size: var(--text-xs);
@@ -1980,10 +1980,12 @@
 }
 
 /* ---------- Dashboard of recorded stocks ----------
- * Hallmark · macrostructure: Stat-Led dashboard (figure and chart left, ledger table right, news below)
+ * Hallmark · macrostructure: Stat-Led dashboard, stacked (figure tiles on top, a grid of stock cards, the picked
+ *   stock's figure and chart full width under the cards, news last). Cards replaced the ledger table on 9 Dec 2026
+ *   (Sky's branch); picking a card scrolls its detail into view.
  * studied: yes · DNA-source: image (the public Portseido page the owner named as a reference for its dashboard)
  * taken from the reference: one large figure in ledger numerals, a thin-line chart with a quiet baseline,
- *   small labelled tiles under it, a table whose cells are tinted by value. Not taken: its colours, type, copy or imagery.
+ *   small labelled tiles under it. Not taken: its colours, type, copy or imagery.
  * theme: the project's own studied-DNA tokens · every number shown is computed from the data in use
  */
 
@@ -2065,7 +2067,7 @@
   gap: var(--space-xs) var(--space-sm);
 }
 .tn-ov-collapse {
-  min-height: 36px;
+  min-height: 2.25rem;
 }
 .tn-ov-cards {
   display: grid;
@@ -2241,7 +2243,7 @@
 }
 .tn-ov-level-text {
   fill: var(--color-flag-ink);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 .tn-ov-tick {
@@ -2820,7 +2822,7 @@
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   color: var(--secondary);
   text-align: center;
 }
@@ -2979,8 +2981,12 @@
 .tn-plan[data-locked] b {
   color: var(--color-muted);
 }
+/* Sits on the field's line: as tall as the date input and aligned to its bottom, beside the field's label. */
 .tn-date-th {
-  align-self: center;
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
   font-size: var(--text-sm);
   color: var(--color-muted);
   white-space: nowrap;
@@ -3011,5 +3017,36 @@
   }
   .tn-chat-head h2 {
     font-size: var(--text-base);
+  }
+}
+
+/* Plan tiers on the alerts page: a plain label, not a warning colour and not a status dot. */
+.tn-pill-tier {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+
+/* Phone: every control in the home bar, the guide toggle and the list toggle is at least 44px tall. */
+@container app (max-width: 39.99rem) {
+  .tn-switch button,
+  .tn-home-reset,
+  .tn-guide-toggle,
+  .tn-ov-collapse {
+    min-height: 2.75rem;
+  }
+}
+
+/* Phone: a reason's headlines stay folded behind one button, so the chat card answers in a screen or so. */
+.tn-news-toggle {
+  display: none;
+}
+@container app (max-width: 39.99rem) {
+  .tn-news-toggle {
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+  }
+  .tn-news-fold:not([data-open]) .tn-news {
+    display: none;
   }
 }

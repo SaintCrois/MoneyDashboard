@@ -543,6 +543,12 @@ describe("the chat, from picking a stock to the result card", () => {
     const reasons = card.querySelector('[data-part="reasons"]') as HTMLElement;
     expect(reasons.querySelectorAll(".tn-news li").length).toBeGreaterThan(0);
     expect(reasons.textContent).toContain("อ่านเองได้เลย");
+    // On a phone the headlines fold behind one button; the button says how many and opens them.
+    const fold = reasons.querySelector(".tn-news-toggle") as HTMLButtonElement;
+    expect(fold.textContent).toMatch(/^ดูหัวข่าว \d+ ข่าว$/);
+    fireEvent.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(reasons.querySelector(".tn-news-fold")?.hasAttribute("data-open")).toBe(true);
   });
 
   it("takes where the idea came from in the user's own words when no offered answer fits", async () => {

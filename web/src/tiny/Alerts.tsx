@@ -189,7 +189,7 @@ export function Alerts() {
               <span className="tn-plan-body">
                 <span className="tn-plan-head">
                   <b>{p.label}</b>
-                  <span className={`tn-pill ${p.free ? "tn-pill-ok" : "tn-pill-flag"}`}>{p.tier}</span>
+                  <span className="tn-pill tn-pill-tier">{p.tier}</span>
                 </span>
                 <span className="tn-fine">
                   <Phrases text={p.text} />
@@ -205,7 +205,7 @@ export function Alerts() {
           <span className="tn-plan-body">
             <span className="tn-plan-head">
               <b>ให้ผู้แนะนำของคุณเห็นข้อความเหล่านี้ด้วย</b>
-              <span className="tn-pill tn-pill-flag">ลูกค้าที่มีผู้แนะนำ</span>
+              <span className="tn-pill tn-pill-tier">ลูกค้าที่มีผู้แนะนำ</span>
             </span>
             <span className="tn-fine">
               <Phrases text="ผู้แนะนำเห็นข้อความเดียวกับคุณ แล้วทักมาเพื่อคุยได้ คุณปิดได้ทุกเมื่อ ไทนี่ไม่ส่งคำสั่งซื้อขาย และไม่แนะนำให้ซื้อ ขาย หรือถือ" />

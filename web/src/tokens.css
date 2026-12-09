@@ -150,6 +150,23 @@
   --accent-ink: var(--color-accent-strong);
   --accent-tint: var(--color-accent-soft);
   --font: var(--font-body);
+
+  /* Industry tiles of the older WhyMove pages, shown only when a company has no logo file.
+     Same hues as before, written in OKLCH so every colour lives in this file. */
+  --tile-energy: oklch(93.0% 0.068 88);
+  --tile-energy-ink: oklch(46.2% 0.099 72);
+  --tile-financials: oklch(91.3% 0.036 256);
+  --tile-financials-ink: oklch(39.8% 0.133 255);
+  --tile-petro: oklch(91.1% 0.037 298);
+  --tile-petro-ink: oklch(42.5% 0.152 286);
+  --tile-consumer: oklch(92.5% 0.036 158);
+  --tile-consumer-ink: oklch(47.0% 0.103 154);
+  --tile-tech: oklch(93.4% 0.027 217);
+  --tile-tech-ink: oklch(43.6% 0.080 226);
+  --tile-health: oklch(90.5% 0.041 25);
+  --tile-health-ink: oklch(46.4% 0.149 29);
+  --tile-tourism: oklch(92.0% 0.019 236);
+  --tile-tourism-ink: oklch(42.9% 0.065 241);
 }
 
 /* The canvas: flat paper behind every page. */

@@ -61,6 +61,20 @@ export function NewsLinks({ items }: { items: { id: number; title: string; sourc
   );
 }
 
+/** The newest headlines of a reason in the chat card. On a phone they stay folded behind one button. */
+function FoldedNews({ items }: { items: CheckedReason["news"] }) {
+  const [open, setOpen] = useState(false);
+  if (!items?.length) return null;
+  return (
+    <div className="tn-news-fold" data-open={open || undefined}>
+      <button type="button" className="tn-linkbtn tn-linkbtn-first tn-news-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "ซ่อนหัวข่าว" : `ดูหัวข่าว ${items.length} ข่าว`}
+      </button>
+      <NewsLinks items={items} />
+    </div>
+  );
+}
+
 export function ReasonRow({ reason, read, view, full }: { reason: CheckedReason; read: AiItem[]; view?: AiOverview; full: boolean }) {
   const isMetric = reason.kind === "metric";
   const ratio = (value: number) => `${value.toFixed(2)}${reason.ratio_unit === "%" ? "%" : ` ${reason.ratio_unit}`}`;
@@ -88,10 +102,12 @@ export function ReasonRow({ reason, read, view, full }: { reason: CheckedReason;
             </p>
           ) : full ? null : (
             <p className="tn-fine">
-              ข่าวเรื่องนี้ในช่วงนี้ {found} ข่าว{found > Math.min(3, reason.news.length) ? ` ล่าสุด ${Math.min(3, reason.news.length)} ข่าว อ่านเองได้เลย` : " อ่านเองได้เลย"}
+              <Phrases
+                text={`ข่าวเรื่องนี้ในช่วงนี้ ${found} ข่าว${found > Math.min(3, reason.news.length) ? ` ล่าสุด ${Math.min(3, reason.news.length)} ข่าว` : ""} อ่านเองได้เลย`}
+              />
             </p>
           )}
-          {full ? <NewsLinks items={reason.news} /> : aiSaysNone ? null : <NewsLinks items={reason.news.slice(0, 3)} />}
+          {full ? <NewsLinks items={reason.news} /> : aiSaysNone ? null : <FoldedNews items={reason.news.slice(0, 3)} />}
         </>
       ) : null}
       {!full ? null : isMetric ? (
@@ -188,7 +204,10 @@ export function Triggers({ triggers, compact = false }: { triggers: Trigger[]; c
   return (
     <div className="tn-triggers">
       <p className="tn-triggers-head">
-        สัญญาณที่คุณตั้งไว้ เกิดขึ้นแล้ว {fired} จาก {triggers.length} ข้อ
+        <span className="tn-ph">สัญญาณที่คุณตั้งไว้</span>{" "}
+        <span className="tn-ph">
+          เกิดขึ้นแล้ว {fired} จาก {triggers.length} ข้อ
+        </span>
       </p>
       <ul>
         {listed.map((trigger) => (
