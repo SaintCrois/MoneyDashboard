@@ -266,7 +266,7 @@ export function AiLine({ result, onAskAi, compact = false }: { result: CheckResu
   }
   const text =
     state === "off"
-      ? "ยังไม่ได้ต่อ AI ผลทั้งหมดมาจากการคำนวณของโค้ด"
+      ? "ผลนี้มาจากการคำนวณของโค้ด ยังไม่ได้ให้ AI อ่านข่าว"
       : state === "nothing_to_read"
         ? "การเช็กครั้งนี้ไม่ได้ใช้ AI เพราะไม่มีข่าวของช่วงนี้ให้อ่าน ผลทั้งหมดมาจากการคำนวณของโค้ด"
         : state === "stored"

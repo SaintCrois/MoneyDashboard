@@ -87,9 +87,9 @@ export function AiAccess({
     return (
       <div className="tn-row tn-access">
         <p className="tn-fine tn-access-note">
-          เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI{" "}
+          <Phrases text="ให้ AI ช่วยอ่านข่าวได้ ด้วยคีย์ Google Gemini ของคุณเอง ขอฟรีได้ที่ aistudio.google.com" />{" "}
           <button type="button" className="tn-linkbtn" aria-expanded={adding} onClick={() => setAdding((open) => !open)}>
-            ใส่คีย์ AI ของคุณเองตรงนี้
+            ใส่คีย์ตรงนี้
           </button>{" "}
           หรือที่ <a href="#/settings">หน้าตั้งค่า</a>
         </p>

@@ -332,7 +332,7 @@ export function Chat({
     )
       .then((data) => {
         if (ask && data.by !== "ai") {
-          if (data.ai.state === "locked") throw new Error("ต้องใส่รหัสของทีม หรือใช้คีย์ AI ของคุณเอง");
+          if (data.ai.state === "locked") throw new Error("ต้องใช้คีย์ AI ของคุณเอง ใส่ได้ที่หน้าตั้งค่า");
           if (!data.ai.connected) throw new Error("เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI");
           throw new Error(data.ai.note ?? "AI แยกโพสต์ไม่สำเร็จ ผลที่เห็นแยกด้วยกฎคำ");
         }
@@ -443,7 +443,7 @@ export function Chat({
       () => tinyApi.match(stock.ticker, text, ask),
       (data) => `ได้ข้อที่ใกล้เคียง ${data.options.length} ข้อ`,
     ).then((data) => {
-      if (data.locked) throw new Error("ต้องใส่รหัสของทีม หรือใช้คีย์ AI ของคุณเอง");
+      if (data.locked) throw new Error("ต้องใช้คีย์ AI ของคุณเอง ใส่ได้ที่หน้าตั้งค่า");
       if (data.used_up) throw new Error("วันนี้ใช้ AI ครบจำนวนที่ตั้งไว้แล้ว");
       if (data.error) throw new Error(data.error);
       if (!data.connected) throw new Error("เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI");
