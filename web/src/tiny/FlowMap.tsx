@@ -80,7 +80,7 @@ export function FlowMap({
 
   const days = (first: string | null, last: string | null) => (first && last ? `${thaiDate(first)} ถึง ${thaiDate(last)}` : "");
   const lines: Record<SourceKey, string[]> = {
-    prices: sources ? [`${sources.prices.stocks} หุ้น`, sources.prices.mode === "mock" ? "ราคาจำลองสำหรับเดโม" : "ราคาจริง ใช้ในทีมเท่านั้น"] : ["กำลังนับ"],
+    prices: sources ? [`${sources.prices.stocks} หุ้น`, sources.prices.mode === "mock" ? "ราคาจำลองสำหรับเดโม" : "ราคาจริงจากผู้จัดงาน"] : ["กำลังนับ"],
     sectors: sources ? [`รายชื่อหุ้น ${sources.sectors.sectors.length} หมวด`, "จากเว็บ SET"] : ["กำลังนับ"],
     note: noteLines.length ? noteLines : ["รอผู้ใช้จดในแชต"],
     news: sources ? [`${sources.news.articles} ข่าว จาก ${sources.news.outlets} สำนัก`] : ["กำลังนับ"],

@@ -11,11 +11,18 @@ import { PortfolioList, SAMPLE_NOTE } from "./Portfolio";
 
 /** The result card of one check, its step log, and the preview of what would be handed to a consultant. */
 
+/** Which prices this screen shows. The organiser asked for a label on every case: simulated, real, or both mixed. */
+export const DATA_LABEL = {
+  mock: { pill: "ราคาจำลอง ข่าวจริง", full: "ราคาหุ้นสร้างขึ้นสำหรับเดโม ไม่ใช่ราคาตลาด ส่วนข่าวเป็นข่าวจริง กดอ่านต้นทางได้" },
+  real: { pill: "ราคาจริงจากผู้จัดงาน", full: "ราคาปิดย้อนหลังจากไฟล์ที่ผู้จัดงานให้ใช้ในการแข่งขัน ไม่ใช่ราคาเรียลไทม์" },
+} as const;
+
 export function DataPill({ mode }: { mode: "mock" | "real" }) {
-  return mode === "mock" ? (
-    <span className="tn-pill tn-pill-flag">ข้อมูลจำลองสำหรับเดโม</span>
-  ) : (
-    <span className="tn-pill tn-pill-quiet">ราคาจริง ใช้ในทีมเท่านั้น</span>
+  const label = DATA_LABEL[mode];
+  return (
+    <span className={`tn-pill ${mode === "mock" ? "tn-pill-flag" : "tn-pill-quiet"}`} title={label.full}>
+      {label.pill}
+    </span>
   );
 }
 
