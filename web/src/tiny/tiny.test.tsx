@@ -6,6 +6,7 @@ import { useStored } from "../hooks";
 import { SettingsPage } from "../pages/Settings";
 import { TinyAlertsPage, TinyCheckPage, TinyNotesPage, TinyPage } from "../pages/Tiny";
 import { AI_KEY_STORE, looksLikeKey } from "./aiKey";
+import { weekStart } from "./Alerts";
 import { AiBrief, HandoffPreview, ReasonRow } from "./CheckCard";
 import { moneyWithReasons, portfolioRows, recordSummary, sharedReasons, weightOf } from "./insight";
 import { FULL_CHECK_KEY, LEVEL_LIMITS, PORTFOLIO_KEY, typedLevel } from "./model";
@@ -120,6 +121,13 @@ function fakeBackend() {
           triggers: [
             { key: "drop", label: `ราคาลงเกิน ${h.threshold}% นับจากวันที่ซื้อ`, state: "fired", when: "2026-02-13", detail: "" },
             { key: "time", label: "ครบทุก 6 เดือน", state: "waiting", when: null, detail: "" },
+          ],
+          news_days: [
+            { day: "2026-03-04", count: 1, named: 0, items: [{ id: 10, title: "ข่าวท่องเที่ยวทั่วไป", source: "Test Post", url: "https://x.example/10", named: false }] },
+            { day: "2026-03-02", count: 2, named: 1, items: [
+              { id: 9, title: "ข่าวของหุ้นที่จด", source: "Test Post", url: "https://x.example/9", named: true },
+              { id: 11, title: "ข่าวสนามบินทั่วไป", source: "Test Post", url: "https://x.example/11", named: false },
+            ] },
           ],
           bars: [{ key: "stock", label: h.ticker, pct: -37 }, { key: "market", label: "ตลาด (หุ้น 25 ตัวในไฟล์ราคา)", pct: -9.9 }],
           gaps: [{ key: "market", label: "เทียบกับตลาด", points: -27.1, text: "ลงมากกว่า 27.1 จุด" }],
@@ -872,18 +880,29 @@ describe("the dashboard of recorded stocks", () => {
 });
 
 describe("the alerts page", () => {
-  it("lists the messages Tiny would have sent for the recorded stocks, newest first, and says nothing is connected yet", async () => {
+  const ONE = [{ id: "AOT-1", ticker: "AOT", name: "Airports of Thailand", bought_on: "2026-01-05", threshold: 15,
+    created_at: "2026-12-04T00:00:00Z", seconds: 12, reasons: [{ id: "dividend", text: "ปันผลน่าสนใจ", typed: false }] }];
+
+  it("starts on the free weekly plan, and shows how many messages each plan would have sent", async () => {
     const calls = fakeBackend();
-    localStorage.setItem("tiny.notes", JSON.stringify([{ id: "AOT-1", ticker: "AOT", name: "Airports of Thailand", bought_on: "2026-01-05", threshold: 15,
-      created_at: "2026-12-04T00:00:00Z", seconds: 12, reasons: [{ id: "dividend", text: "ปันผลน่าสนใจ", typed: false }] }]));
+    localStorage.setItem("tiny.notes", JSON.stringify(ONE));
     render(<TinyAlertsPage />);
     await screen.findByRole("region", { name: "ข้อความที่ไทนี่จะส่ง" });
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("ตัวอย่าง ยังไม่ได้ต่อจริง");
-    expect(text).toContain("ไทนี่จะทักคุณแล้ว 1 ครั้ง");
-    expect(text).toContain("ราคาลงเกิน 15% นับจากวันที่ซื้อ");
-    expect(text).toContain("เหตุผลที่คุณจดไว้: ปันผลน่าสนใจ ยังจริงอยู่ไหม");
-    expect(text).toContain("ไม่แนะนำให้ซื้อ ขาย หรือถือ");
+    const text = () => document.body.textContent ?? "";
+    expect(text()).toContain("ตัวอย่าง ยังไม่ได้ต่อจริง");
+    // One signal goes out in every plan. News: one weekly summary, or two daily ones, plus one instant alert for the item that names the company.
+    expect((screen.getByRole("radio", { name: /สรุปรายสัปดาห์/ }) as HTMLInputElement).checked).toBe(true);
+    expect(text()).toContain("ไทนี่จะทักคุณแล้ว 2 ครั้ง");
+    expect(text()).toContain("ราคาลงเกิน 15% นับจากวันที่ซื้อ");
+    expect(text()).toContain("เหตุผลที่คุณจดไว้: ปันผลน่าสนใจ ยังจริงอยู่ไหม");
+    fireEvent.click(screen.getByRole("radio", { name: /สรุปรายวัน และเตือนทันที/ }));
+    expect(text()).toContain("ไทนี่จะทักคุณแล้ว 4 ครั้ง");
+    expect(text()).toContain("AOT: ข่าวของหุ้นที่จด");
+    expect(text()).not.toContain("ผู้แนะนำเห็นด้วย");
+    fireEvent.click(screen.getByRole("checkbox", { name: /ให้ผู้แนะนำของคุณเห็นข้อความเหล่านี้ด้วย/ }));
+    expect(text()).toContain("ผู้แนะนำเห็นด้วย");
+    expect(JSON.parse(localStorage.getItem("tiny.alertPlan") ?? "null")).toBe("instant");          // the choice is kept in this browser
+    expect(text()).toContain("ไม่แนะนำให้ซื้อ ขาย หรือถือ");
     expect(calls.some((call) => call.includes("/api/tiny/check"))).toBe(false);
   });
 
@@ -891,6 +910,12 @@ describe("the alerts page", () => {
     fakeBackend();
     render(<TinyAlertsPage />);
     expect(await screen.findByText("ยังไม่มีอะไรให้แจ้งเตือน")).toBeTruthy();
+  });
+
+  it("puts days of one week in one weekly summary, starting on Monday", () => {
+    expect(weekStart("2026-03-04")).toBe("2026-03-02");
+    expect(weekStart("2026-03-08")).toBe("2026-03-02");     // Sunday belongs to the week that began on Monday
+    expect(weekStart("2026-03-09")).toBe("2026-03-09");
   });
 });
 

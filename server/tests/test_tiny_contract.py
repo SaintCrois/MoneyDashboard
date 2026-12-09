@@ -81,6 +81,11 @@ def test_overview_has_what_the_dashboard_reads(client):
         assert series["stock"][0] == 0 and abs(series["stock"][-1] - row["change_pct"]) < 1e-9     # the chart ends on the card's figure
         assert row["hit"] == (row["change_pct"] <= -15)
         assert (row["crossed_on"] is not None) or not row["hit"]
+        # News by day, newest first, adding up to the related count; the alerts page builds its summaries from it.
+        days = row["news_days"]
+        assert sum(entry["count"] for entry in days) == row["news"]["related"]
+        assert [entry["day"] for entry in days] == sorted((entry["day"] for entry in days), reverse=True)
+        assert all(len(entry["items"]) <= 3 and entry["named"] <= entry["count"] for entry in days)
 
 
 def test_overview_never_calls_the_model(client, monkeypatch):

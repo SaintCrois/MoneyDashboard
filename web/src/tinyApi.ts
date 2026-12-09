@@ -342,8 +342,17 @@ export interface OverviewHolding {
   gaps: CompareGap[];
   reasons: { id: string; text: string; kind: string; status: ReasonStatus; status_label: string }[];
   news: { in_period: number; named: number; related: number; latest: NewsRef[] };
+  /** The related news by Thai day, newest first, with up to three of each day's items. "named": the item names the company itself. */
+  news_days?: NewsDay[];
   /** Returns since the first day, in percent, at the same sampled days. */
   series: { days: string[]; stock: number[]; market: (number | null)[]; peers: (number | null)[] | null };
+}
+
+export interface NewsDay {
+  day: string;
+  count: number;
+  named: number;
+  items: { id: number; title: string; source: string; url: string; named: boolean }[];
 }
 
 export interface Overview {

@@ -499,6 +499,22 @@ def overview(body: OverviewRequest, db: Session = Depends(get_db)):
                    "published": (a.get("published_at") or "")[:10]} for a in (item["article"] for item in related[:4])]
         for item in latest[:3]:
             feed.setdefault(item["id"], {**item, "tickers": []})["tickers"].append(ticker)
+        # The same news by Thai day, for the alerts page to show what a daily or weekly summary would
+        # have said. "named" marks news that names the company itself (the matcher's direct hit).
+        by_day: dict = {}
+        for item in related:
+            article = item["article"]
+            day = (article.get("published_at") or "")[:10]
+            if not day:
+                continue
+            entry = by_day.setdefault(day, {"day": day, "count": 0, "named": 0, "items": []})
+            entry["count"] += 1
+            direct = item["score"] >= 10
+            entry["named"] += 1 if direct else 0
+            if len(entry["items"]) < 3:
+                entry["items"].append({"id": article["id"], "title": article["title"], "source": article["source"],
+                                       "url": article["url"], "named": direct})
+        news_days = sorted(by_day.values(), key=lambda entry: entry["day"], reverse=True)
         market = checked["evidence"]["market"]
         if holding.stage == "watching":
             checked = reword_for_watching(checked)
@@ -511,6 +527,7 @@ def overview(body: OverviewRequest, db: Session = Depends(get_db)):
                                   "status_label": r["status_label"]} for r in checked["reasons"]],
                      "news": {"in_period": len(articles), "named": checked["evidence"]["relevance"]["count"],
                               "related": len(related), "latest": latest},
+                     "news_days": news_days,
                      "series": series})
     good = [row for row in rows if "error" not in row]
     return {
