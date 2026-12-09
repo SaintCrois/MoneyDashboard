@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useLoad, useStored } from "../hooks";
@@ -212,17 +212,6 @@ function Detail({ holding, note, asOf, onRemove }: { holding: OverviewHolding; n
   );
 }
 
-/** A cell tinted by how far the figure is from zero: red when down, green when up. */
-function Heat({ value, points = false }: { value: number | null; points?: boolean }) {
-  if (value == null) return <td className="tn-ov-num">ไม่มี</td>;
-  const strength = Math.min(Math.abs(value) / 40, 1).toFixed(2);
-  return (
-    <td className={`tn-ov-num tn-ov-heat${value < 0 ? " is-down" : " is-up"}`} style={{ "--heat": strength } as React.CSSProperties}>
-      {points ? `${value > 0 ? "+" : ""}${value.toFixed(1)}` : pct(value)}
-    </td>
-  );
-}
-
 /** The portfolio the user sent as a picture: what they hold, how the money is split, and which holdings have a reason. */
 function PortfolioPanel({ portfolio, notes, onRemove }: { portfolio: Portfolio | null; notes: Note[]; onRemove: () => void }) {
   const held = portfolioRows(portfolio, notes);
@@ -267,6 +256,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
   const [picked, setPicked] = useState<string | null>(null);
   const [stocksOpen, setStocksOpen] = useState(true);
+  const detailRef = useRef<HTMLDivElement>(null);
   const [filling, setFilling] = useState(false);
   const key = notes.map((note) => note.id).join("|");
   const [refresh, setRefresh] = useState<{ busy: boolean; said: string }>({ busy: false, said: "" });
@@ -275,6 +265,18 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
   const good = useMemo(() => (data ? data.holdings.filter((h): h is OverviewHolding => !("error" in h)) : []), [data]);
   const current = good.find((h) => h.id === picked) ?? good[0];
   const noteOf = (id: string) => notes.find((note) => note.id === id);
+
+  /** Show the picked stock. Its detail sits below every card, so on a long list or a phone it would open out of sight: bring it into view. */
+  function pick(id: string) {
+    setPicked(id);
+    requestAnimationFrame(() => {
+      const box = detailRef.current;
+      if (!box) return;
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      box.scrollIntoView?.({ behavior: still ? "auto" : "smooth", block: "start" });
+      box.focus({ preventScroll: true });
+    });
+  }
 
   /** Pull the newest items from the news feeds, then recount. On the public site this is skipped when the feeds were checked recently. */
   async function pullNews() {
@@ -403,7 +405,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
         <div className="tn-ov-listhead">
           <div>
             <h2>หุ้นที่จดไว้ทั้งหมด</h2>
-            {stocksOpen ? <p className="tn-fine">เลือกหุ้นเพื่อดูรายละเอียด กดได้ {good.length} ตัว</p> : null}
+            {stocksOpen ? <p className="tn-fine"><Phrases text="กดหุ้นตัวไหน กราฟ เหตุผล และข่าวของตัวนั้น จะขึ้นด้านล่าง" /></p> : null}
           </div>
           <div className="tn-ov-listactions">
             <a className="tn-link" href="#/">
@@ -435,7 +437,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                 type="button"
                 className="tn-ov-stock"
                 aria-pressed={h.id === current?.id}
-                onClick={() => setPicked(h.id)}
+                onClick={() => pick(h.id)}
               >
                 <span className="tn-ov-stocktop">
                   <StockLogo ticker={h.ticker} />
@@ -443,13 +445,13 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
                     <b>{h.ticker}</b>
                     <span>{h.stage === "watching" ? "เริ่มดู" : "ซื้อ"} {thaiDate(h.bought_on)}</span>
                   </span>
-                  <strong className={`tn-ov-stockchange${h.change_pct < 0 ? " is-down" : " is-up"}`}>{pct(h.change_pct)}</strong>
+                  <strong className={`tn-ov-stockchange${h.change_pct < 0 ? " is-down" : h.change_pct > 0 ? " is-up" : ""}`}>{pct(h.change_pct)}</strong>
                 </span>
                 <span className="tn-ov-stockstats">
                   <span>กลุ่ม <b>{peers ? pct(peers.pct) : "ไม่มี"}</b></span>
                   <span>ตลาด <b>{market ? pct(market.pct) : "ไม่มี"}</b></span>
                   <span>ต่างตลาด <b>{gap ? `${gap.points > 0 ? "+" : ""}${gap.points.toFixed(1)} จุด` : "ไม่มี"}</b></span>
-                  <span>สัญญาณ <b>{fired}/{triggers.length}</b></span>
+                  <span aria-label={`สัญญาณที่ตั้งไว้ เกิดแล้ว ${fired} จาก ${triggers.length} ข้อ`}>สัญญาณเกิด <b>{fired} จาก {triggers.length}</b></span>
                   <span>ข่าว <b>{h.news.related}</b></span>
                 </span>
               </button>
@@ -460,13 +462,14 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
         {stocksOpen && example ? (
           <p className="tn-fine">
             <b>ต่างตลาด</b> คือหุ้นนี้ลบด้วยตลาดในช่วงเดียวกัน เช่น {example.ticker} ได้ {pct(example.change_pct)} ส่วนตลาดได้ {pct(example.market)} จึงต่างกัน{" "}
-            {example.points > 0 ? "+" : ""}{example.points.toFixed(1)} จุด ตลาดคำนวณจากหุ้นทุกตัวในไฟล์ราคา ไม่ใช่ดัชนี SET
+            {example.points > 0 ? "+" : ""}{example.points.toFixed(1)} จุด แปลว่า{example.points < 0 ? "หุ้นนี้ทำได้แย่กว่าตลาด" : "หุ้นนี้ทำได้ดีกว่าตลาด"} ตลาดในที่นี้คือหุ้นทุกตัวในไฟล์ราคารวมกัน ไม่ใช่ดัชนี SET
           </p>
         ) : null}
         {stocksOpen && failed.length ? <p className="tn-fine">รวมไม่ได้ {failed.length} รายการ: {failed.map((h) => `${h.ticker} (${"error" in h ? h.error : ""})`).join(" ")}</p> : null}
       </section>
 
       {current && noteOf(current.id) ? (
+        <div ref={detailRef} tabIndex={-1} className="tn-ov-detailbox">
         <Detail
           key={current.id}
           holding={current}
@@ -477,6 +480,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
             setNotes(every.filter((note) => sameRecord(note) !== gone));
           }}
         />
+        </div>
       ) : null}
 
       <section className="tn-panel">

@@ -819,7 +819,7 @@ describe("the dashboard of recorded stocks", () => {
     localStorage.setItem("tiny.notes", JSON.stringify([NOTE, { ...NOTE, id: "AOT-2", threshold: 20, reasons: [] }]));
     render(<TinyNotesPage />);
     await screen.findByText("-37.0%", { selector: ".tn-ov-big" });
-    expect(document.querySelectorAll(".tn-ov-table tbody tr")).toHaveLength(1);
+    expect(document.querySelectorAll(".tn-ov-stock")).toHaveLength(1);
     expect(document.body.textContent).toContain("จึงซ่อนไว้ 1 รายการ");
     expect(document.body.textContent).toContain("AOT ได้ -37.0% ส่วนตลาดได้ -9.9% จึงต่างกัน -27.1 จุด");
     expect(document.querySelectorAll(".tn-ov-line")).toHaveLength(2);                           // the stock and the market; no sector list here
