@@ -2966,3 +2966,16 @@
   align-items: center;
   gap: var(--space-2xs) var(--space-xs);
 }
+.tn-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-sm);
+}
+.tn-plan[data-locked] {
+  cursor: not-allowed;
+  background: color-mix(in oklch, var(--color-rule) 25%, var(--color-paper));
+}
+.tn-plan[data-locked] b {
+  color: var(--color-muted);
+}

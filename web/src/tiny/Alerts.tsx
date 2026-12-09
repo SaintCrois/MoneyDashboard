@@ -105,6 +105,15 @@ export function alertMessages(holdings: OverviewHolding[], plan: AlertPlan, reas
   return out.sort((a, b) => b.when.localeCompare(a.when) || a.kind.localeCompare(b.kind));
 }
 
+/** Who the demo is being shown as. The real product would know this from the person's account. */
+export type DemoRole = "free" | "customer" | "advised";
+export const DEMO_ROLE_KEY = "tiny.demoRole";
+export const ROLES: { key: DemoRole; label: string }[] = [
+  { key: "free", label: "ผู้ใช้ฟรี" },
+  { key: "customer", label: "ลูกค้า Trinity" },
+  { key: "advised", label: "ลูกค้าที่มีผู้แนะนำ" },
+];
+
 const SHOWN = 15;
 const ICON = { signal: BellRing, digest: Newspaper, instant: Zap };
 
@@ -112,9 +121,14 @@ export function Alerts() {
   const [stored] = useStored<Note[]>("tiny.notes", []);
   const notes = useMemo(() => latestRecords(Array.isArray(stored) ? stored.filter(isNote) : []), [stored]);
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
+  const [roleStored, setRole] = useStored<DemoRole>(DEMO_ROLE_KEY, "free");
+  const role: DemoRole = ROLES.some((r) => r.key === roleStored) ? roleStored : "free";
+  const customer = role !== "free";
   const [planStored, setPlan] = useStored<AlertPlan>(ALERT_PLAN_KEY, "weekly");
-  const plan: AlertPlan = PLANS.some((p) => p.key === planStored) ? planStored : "weekly";
-  const [share, setShare] = useStored<boolean>(ALERT_SHARE_KEY, false);
+  // A free user is on the weekly plan whatever was picked while shown as a customer.
+  const plan: AlertPlan = customer && PLANS.some((p) => p.key === planStored) ? planStored : "weekly";
+  const [shareStored, setShare] = useStored<boolean>(ALERT_SHARE_KEY, false);
+  const share = role === "advised" && shareStored === true;
   const key = notes.map((note) => note.id).join("|");
   const [state] = useLoad(() => (notes.length ? tinyApi.overview(notes, outlets) : Promise.resolve(null)), [key, outlets?.join("|")]);
   const data = state.status === "ready" ? state.data : null;
@@ -128,10 +142,24 @@ export function Alerts() {
 
   return (
     <div className="tn-alerts">
+      <div className="tn-role" role="group" aria-label="ดูหน้านี้ในฐานะ">
+        <span className="tn-fine">ดูในฐานะ</span>
+        <div className="tn-chips">
+          {ROLES.map((r) => (
+            <button key={r.key} type="button" className="tn-chip" aria-pressed={role === r.key} onClick={() => setRole(r.key)}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+        <span className="tn-fine">
+          <Phrases text="สลับเพื่อเดโม ของจริงไทนี่รู้เองจากบัญชีของคุณ" />
+        </span>
+      </div>
+
       <section className="tn-panel tn-alerts-link" aria-label="ต่อกับบัญชี Trinity">
         <div className="tn-alerts-linkhead">
           <h2>ต่อกับบัญชี Trinity</h2>
-          <span className="tn-pill tn-pill-flag">ตัวอย่าง ยังไม่ได้ต่อจริง</span>
+          <span className="tn-pill tn-pill-flag">{customer ? "ต่อแล้ว (ตัวอย่าง)" : "ยังไม่ได้ต่อ (ตัวอย่าง)"}</span>
         </div>
         <ul className="tn-limits">
           <li>
@@ -153,11 +181,11 @@ export function Alerts() {
         <h2>อยากให้ไทนี่ทักบ่อยแค่ไหน</h2>
         <fieldset className="tn-plans">
           <legend className="tn-fine">
-            <Phrases text="สัญญาณที่คุณตั้งไว้ เช่น ราคาลงถึงระดับ ส่งทันทีในทุกแบบ ในต้นแบบนี้เลือกได้ทุกแบบเพื่อดูตัวอย่าง" />
+            <Phrases text="สัญญาณที่คุณตั้งไว้ เช่น ราคาลงถึงระดับ ส่งทันทีในทุกแบบ" />
           </legend>
           {PLANS.map((p) => (
-            <label key={p.key} className="tn-plan" data-picked={plan === p.key || undefined}>
-              <input type="radio" name="tn-plan" value={p.key} checked={plan === p.key} onChange={() => setPlan(p.key)} />
+            <label key={p.key} className="tn-plan" data-picked={plan === p.key || undefined} data-locked={(!p.free && !customer) || undefined}>
+              <input type="radio" name="tn-plan" value={p.key} checked={plan === p.key} disabled={!p.free && !customer} onChange={() => setPlan(p.key)} />
               <span className="tn-plan-body">
                 <span className="tn-plan-head">
                   <b>{p.label}</b>
@@ -167,12 +195,13 @@ export function Alerts() {
                   <Phrases text={p.text} />
                 </span>
                 {data ? <span className="tn-plan-count">ตั้งแต่วันที่จด จะได้ข้อความ {counts[p.key].toLocaleString("th-TH")} ครั้ง</span> : null}
+                {!p.free && !customer ? <span className="tn-fine">ต่อบัญชี Trinity เพื่อใช้แบบนี้</span> : null}
               </span>
             </label>
           ))}
         </fieldset>
-        <label className="tn-plan tn-plan-share" data-picked={share || undefined}>
-          <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+        <label className="tn-plan tn-plan-share" data-picked={share || undefined} data-locked={role !== "advised" || undefined}>
+          <input type="checkbox" checked={share} disabled={role !== "advised"} onChange={(e) => setShare(e.target.checked)} />
           <span className="tn-plan-body">
             <span className="tn-plan-head">
               <b>ให้ผู้แนะนำของคุณเห็นข้อความเหล่านี้ด้วย</b>
@@ -181,6 +210,7 @@ export function Alerts() {
             <span className="tn-fine">
               <Phrases text="ผู้แนะนำเห็นข้อความเดียวกับคุณ แล้วทักมาเพื่อคุยได้ คุณปิดได้ทุกเมื่อ ไทนี่ไม่ส่งคำสั่งซื้อขาย และไม่แนะนำให้ซื้อ ขาย หรือถือ" />
             </span>
+            {role !== "advised" ? <span className="tn-fine">ใช้ได้เมื่อมีผู้แนะนำของ Trinity ดูแลบัญชี</span> : null}
           </span>
         </label>
       </section>
