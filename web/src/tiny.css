@@ -2049,8 +2049,109 @@
     padding-inline-start: var(--space-md);
     border-inline-start: var(--rule-hair) solid var(--color-rule);
   }
-  .tn-ov-main {
-    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+}
+
+/* Portfolio first: compact horizontal stock cards, then one full-width detail view. */
+.tn-ov-listhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-md);
+  margin-bottom: var(--space-sm);
+}
+.tn-ov-listhead h2,
+.tn-ov-listhead p {
+  margin: 0;
+}
+.tn-ov-listactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+.tn-ov-collapse {
+  min-height: 36px;
+}
+.tn-ov-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-xs);
+}
+.tn-ov-stock {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-sm);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.tn-ov-stock:hover {
+  border-color: var(--color-accent);
+}
+.tn-ov-stock[aria-pressed="true"] {
+  border-color: var(--color-accent-strong);
+  background: color-mix(in oklch, var(--color-accent) 7%, var(--color-paper));
+  box-shadow: inset 0 0 0 1px var(--color-accent-strong);
+}
+.tn-ov-stock:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.tn-ov-stocktop {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.tn-ov-stockchange {
+  margin-inline-start: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+.tn-ov-stockchange.is-down { color: var(--color-heat-down); }
+.tn-ov-stockchange.is-up { color: var(--color-heat-up); }
+.tn-ov-stockstats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-sm);
+  padding-inline-start: calc(34px + var(--space-xs));
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.tn-ov-stockstats > span {
+  display: inline-flex;
+  gap: var(--space-3xs);
+  align-items: baseline;
+}
+.tn-ov-stockstats b {
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tn-ov-detail {
+  width: 100%;
+}
+@container app (min-width: 52rem) {
+  .tn-ov-detail .tn-ov-figure {
+    grid-template-columns: minmax(13rem, 1.1fr) minmax(9rem, auto) minmax(15rem, 1.3fr);
+    align-items: center;
+    gap: var(--space-md);
+  }
+  .tn-ov-detail .tn-ov-big {
+    justify-self: center;
+  }
+  .tn-ov-detail .tn-ov-versus {
+    margin: 0;
+  }
+  .tn-ov-detail .tn-ov-chart svg {
+    max-height: 330px;
   }
 }
 

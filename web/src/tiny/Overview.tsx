@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useLoad, useStored } from "../hooks";
 import { StockLogo } from "../pages/shared";
@@ -266,6 +266,7 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
   const repeats = every.length - notes.length;
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
   const [picked, setPicked] = useState<string | null>(null);
+  const [stocksOpen, setStocksOpen] = useState(true);
   const [filling, setFilling] = useState(false);
   const key = notes.map((note) => note.id).join("|");
   const [refresh, setRefresh] = useState<{ busy: boolean; said: string }>({ busy: false, said: "" });
@@ -398,94 +399,85 @@ export function Overview({ demo, notes: every, setNotes }: { demo: Demo; notes: 
         </section>
       ) : null}
 
-      <div className="tn-ov-main">
-        {current && noteOf(current.id) ? (
-          <Detail
-            key={current.id}
-            holding={current}
-            note={noteOf(current.id)!}
-            asOf={data.as_of}
-            onRemove={() => {
-              const gone = sameRecord(noteOf(current.id)!);
-              setNotes(every.filter((note) => sameRecord(note) !== gone));
-            }}
-          />
-        ) : null}
-
-        <section className="tn-panel tn-ov-list">
-          <h2>หุ้นที่จดไว้ทั้งหมด ตั้งแต่วันที่ซื้อหรือเริ่มดู</h2>
-          <div className="tn-ov-scroll">
-            <table className="tn-ov-table">
-              <thead>
-                <tr>
-                  <th scope="col">หุ้น</th>
-                  <th scope="col">หุ้นนี้</th>
-                  <th scope="col">กลุ่ม</th>
-                  <th scope="col">ตลาด</th>
-                  <th scope="col" title="หุ้นนี้ลบด้วยตลาด เป็นจุดเปอร์เซ็นต์">ต่างตลาด</th>
-                  <th scope="col" title="สัญญาณที่ตั้งไว้ เกิดขึ้นแล้วกี่ข้อ">สัญญาณเกิด</th>
-                  <th scope="col">ข่าว</th>
-                </tr>
-              </thead>
-              <tbody>
-                {good.map((h) => {
-                  const peers = h.bars.find((bar) => bar.key === "peers");
-                  const market = h.bars.find((bar) => bar.key === "market");
-                  const gap = h.gaps.find((g) => g.key === "market");
-                  return (
-                    <tr key={h.id} aria-selected={h.id === current?.id} onClick={() => setPicked(h.id)}>
-                      <th scope="row">
-                        <StockLogo ticker={h.ticker} />
-                        <span className="tn-ov-name">
-                          <button type="button" onClick={() => setPicked(h.id)}>
-                            {h.ticker}
-                          </button>
-                          <span>
-                            {h.stage === "watching" ? "เริ่มดู" : "ซื้อ"} {thaiDate(h.bought_on)}
-                          </span>
-                        </span>
-                      </th>
-                      <Heat value={h.change_pct} />
-                      <Heat value={peers ? peers.pct : null} />
-                      <Heat value={market ? market.pct : null} />
-                      <Heat value={gap ? gap.points : null} points />
-                      <td>
-                        {(() => {
-                          const set = h.triggers ?? [];
-                          const fired = set.filter((trigger) => trigger.state === "fired").length;
-                          return (
-                            <span className={`tn-pill ${fired ? "tn-pill-flag" : "tn-pill-quiet"}`} aria-label={`สัญญาณเกิดแล้ว ${fired} จาก ${set.length} ข้อ`}>
-                              {fired} จาก {set.length}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td className="tn-ov-num">{h.news.related}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+      <section className="tn-panel tn-ov-list" aria-label="หุ้นที่จดไว้ทั้งหมด">
+        <div className="tn-ov-listhead">
+          <div>
+            <h2>หุ้นที่จดไว้ทั้งหมด</h2>
+            {stocksOpen ? <p className="tn-fine">เลือกหุ้นเพื่อดูรายละเอียด กดได้ {good.length} ตัว</p> : null}
           </div>
+          <div className="tn-ov-listactions">
+            <a className="tn-link" href="#/">
+              จดหุ้นเพิ่ม
+              <ArrowRight aria-hidden size={14} />
+            </a>
+            <button
+              type="button"
+              className="tn-btn tn-btn-ghost tn-ov-collapse"
+              aria-expanded={stocksOpen}
+              aria-controls="tn-ov-stock-cards"
+              onClick={() => setStocksOpen((open) => !open)}
+            >
+              {stocksOpen ? "ย่อ" : "ขยาย"}
+              {stocksOpen ? <ArrowUp aria-hidden size={15} /> : <ArrowDown aria-hidden size={15} />}
+            </button>
+          </div>
+        </div>
+        {stocksOpen ? <div className="tn-ov-cards" id="tn-ov-stock-cards" role="group" aria-label="เลือกหุ้นที่ต้องการดู">
+          {good.map((h) => {
+            const peers = h.bars.find((bar) => bar.key === "peers");
+            const market = h.bars.find((bar) => bar.key === "market");
+            const gap = h.gaps.find((g) => g.key === "market");
+            const triggers = h.triggers ?? [];
+            const fired = triggers.filter((trigger) => trigger.state === "fired").length;
+            return (
+              <button
+                key={h.id}
+                type="button"
+                className="tn-ov-stock"
+                aria-pressed={h.id === current?.id}
+                onClick={() => setPicked(h.id)}
+              >
+                <span className="tn-ov-stocktop">
+                  <StockLogo ticker={h.ticker} />
+                  <span className="tn-ov-name">
+                    <b>{h.ticker}</b>
+                    <span>{h.stage === "watching" ? "เริ่มดู" : "ซื้อ"} {thaiDate(h.bought_on)}</span>
+                  </span>
+                  <strong className={`tn-ov-stockchange${h.change_pct < 0 ? " is-down" : " is-up"}`}>{pct(h.change_pct)}</strong>
+                </span>
+                <span className="tn-ov-stockstats">
+                  <span>กลุ่ม <b>{peers ? pct(peers.pct) : "ไม่มี"}</b></span>
+                  <span>ตลาด <b>{market ? pct(market.pct) : "ไม่มี"}</b></span>
+                  <span>ต่างตลาด <b>{gap ? `${gap.points > 0 ? "+" : ""}${gap.points.toFixed(1)} จุด` : "ไม่มี"}</b></span>
+                  <span>สัญญาณ <b>{fired}/{triggers.length}</b></span>
+                  <span>ข่าว <b>{h.news.related}</b></span>
+                </span>
+              </button>
+            );
+          })}
+        </div> : null}
+        {stocksOpen && repeats ? <p className="tn-fine">หุ้นตัวเดียวกันที่ซื้อวันเดียวกันนับเป็นรายการเดียว ใช้รายการที่จดล่าสุด จึงซ่อนไว้ {repeats} รายการ</p> : null}
+        {stocksOpen && example ? (
           <p className="tn-fine">
-            กดที่แถวเพื่อดูกราฟและเหตุผลของหุ้นตัวนั้น สีเข้มขึ้นเมื่อขยับไกลจากศูนย์มากขึ้น
-            {repeats ? ` หุ้นตัวเดียวกันที่ซื้อวันเดียวกันนับเป็นรายการเดียว ใช้ที่จดล่าสุด จึงซ่อนไว้ ${repeats} รายการ` : ""}
+            <b>ต่างตลาด</b> คือหุ้นนี้ลบด้วยตลาดในช่วงเดียวกัน เช่น {example.ticker} ได้ {pct(example.change_pct)} ส่วนตลาดได้ {pct(example.market)} จึงต่างกัน{" "}
+            {example.points > 0 ? "+" : ""}{example.points.toFixed(1)} จุด ตลาดคำนวณจากหุ้นทุกตัวในไฟล์ราคา ไม่ใช่ดัชนี SET
           </p>
-          {example ? (
-            <p className="tn-fine">
-              <b>ต่างตลาด</b> คือหุ้นนี้ลบด้วยตลาด ในช่วงเดียวกัน เช่น {example.ticker} ได้ {pct(example.change_pct)} ส่วนตลาดได้ {pct(example.market)} จึงต่างกัน{" "}
-              {example.points > 0 ? "+" : ""}
-              {example.points.toFixed(1)} จุด แปลว่า{example.points < 0 ? "หุ้นนี้ทำได้แย่กว่าตลาด" : "หุ้นนี้ทำได้ดีกว่าตลาด"} ตลาดในที่นี้คือหุ้นทุกตัวในไฟล์ราคารวมกัน
-              ไม่ใช่ดัชนี SET
-            </p>
-          ) : null}
-          {failed.length ? <p className="tn-fine">รวมไม่ได้ {failed.length} รายการ: {failed.map((h) => `${h.ticker} (${"error" in h ? h.error : ""})`).join(" ")}</p> : null}
-          <a className="tn-link" href="#/">
-            จดหุ้นเพิ่ม
-            <ArrowRight aria-hidden size={14} />
-          </a>
-        </section>
-      </div>
+        ) : null}
+        {stocksOpen && failed.length ? <p className="tn-fine">รวมไม่ได้ {failed.length} รายการ: {failed.map((h) => `${h.ticker} (${"error" in h ? h.error : ""})`).join(" ")}</p> : null}
+      </section>
+
+      {current && noteOf(current.id) ? (
+        <Detail
+          key={current.id}
+          holding={current}
+          note={noteOf(current.id)!}
+          asOf={data.as_of}
+          onRemove={() => {
+            const gone = sameRecord(noteOf(current.id)!);
+            setNotes(every.filter((note) => sameRecord(note) !== gone));
+          }}
+        />
+      ) : null}
 
       <section className="tn-panel">
         <header className="tn-ov-newshead">
