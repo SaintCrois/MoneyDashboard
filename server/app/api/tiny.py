@@ -55,7 +55,7 @@ class Alerts(BaseModel):
 
 # A provider key the visitor brings for their own AI readings. Only the shape is checked
 # here; the key is used for the one request it arrives with and is never stored or logged.
-OwnKey = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9_\-]{20,200}$")]
+OwnKey = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9._\-]{20,200}$")]
 # "holding" is a stock the user bought; "watching" is one they are looking at and have not bought.
 Stage = Literal["holding", "watching"]
 

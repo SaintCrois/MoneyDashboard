@@ -9,9 +9,10 @@ import { useEffect, useState } from "react";
  */
 export const AI_KEY_STORE = "tiny.aiKey";
 const CHANGED = "tiny:ai-key";
-const SHAPE = /^[A-Za-z0-9_-]{20,200}$/;
+// Google AI Studio keys may carry a dot (newer keys look like "AQ." followed by the rest).
+const SHAPE = /^[A-Za-z0-9._-]{20,200}$/;
 
-/** True when the text has the shape of a provider key (letters, digits, dash, underscore; 20 to 200 long). */
+/** True when the text has the shape of a provider key (letters, digits, dot, dash, underscore; 20 to 200 long). */
 export function looksLikeKey(text: string): boolean {
   return SHAPE.test(text.trim());
 }

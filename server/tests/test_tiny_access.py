@@ -169,6 +169,15 @@ def test_a_key_of_the_wrong_shape_is_refused_before_anything_runs(client, monkey
     assert seen == [] and calls == []
 
 
+def test_a_key_with_a_dot_is_accepted(client, monkeypatch):
+    # Newer Google AI Studio keys carry a dot, like "AQ." followed by the rest.
+    calls, seen = [], []
+    _own_key_setup(monkeypatch, calls, seen)
+    dotted = "AQ.made-up-key-for-tests-only-0002"
+    answer = client.post("/api/tiny/check", json={**NEWS_CHECK, "ai_key": dotted})
+    assert answer.status_code == 200 and seen == [dotted]
+
+
 def test_the_provider_refusing_a_key_is_told_apart_from_a_used_up_allowance(monkeypatch):
     import io
     from urllib.error import HTTPError

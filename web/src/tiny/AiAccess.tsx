@@ -37,7 +37,7 @@ export function AiAccess({
 
   function keepKey() {
     if (!looksLikeKey(typedKey)) {
-      setState({ status: "problem", text: "คีย์นี้รูปแบบไม่ถูก คีย์มีแต่ตัวอักษรอังกฤษ ตัวเลข ขีดกลาง และขีดล่าง ยาว 20 ตัวขึ้นไป" });
+      setState({ status: "problem", text: "คีย์นี้รูปแบบไม่ถูก คีย์มีแต่ตัวอักษรอังกฤษ ตัวเลข จุด ขีดกลาง และขีดล่าง ยาว 20 ตัวขึ้นไป ลองดูว่าคัดลอกมาครบ และไม่มีช่องว่างปนมา" });
       return;
     }
     setState(saveAiKey(typedKey) ? { status: "idle" } : { status: "problem", text: "เบราว์เซอร์นี้ไม่ยอมให้เก็บคีย์" });
