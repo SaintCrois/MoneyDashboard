@@ -2979,3 +2979,37 @@
 .tn-plan[data-locked] b {
   color: var(--color-muted);
 }
+.tn-date-th {
+  align-self: center;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.tn-own-line p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-md);
+  font-size: var(--text-sm);
+}
+.tn-card-verdict .tn-triggers-head {
+  font-weight: 600;
+}
+
+/* Phone: the chat head becomes one slim line, so the thread keeps as much height as it can. */
+@container app (max-width: 39.99rem) {
+  .tn-chat-head {
+    padding-block: var(--space-2xs);
+  }
+  .tn-chat-head .tn-avatar {
+    display: none;
+  }
+  .tn-chat-head > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-xs);
+  }
+  .tn-chat-head h2 {
+    font-size: var(--text-base);
+  }
+}

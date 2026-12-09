@@ -103,6 +103,12 @@ function fakeBackend() {
     calls.push(`${init?.method ?? "GET"} ${url}`);
     if (init?.body) sent.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
     if (url === "/api/tiny/demo") return reply(DEMO);
+    if (url === "/api/tiny/stocks") {
+      return reply({ stocks: [
+        { ticker: "AOT", name: "Airports of Thailand", market: "TH", window: { start: "2026-06-01", end: "2026-11-30", change_pct: null } },
+        { ticker: "KBANK", name: "Kasikornbank", market: "TH", window: { start: "2026-06-01", end: "2026-11-30", change_pct: null } },
+      ] });
+    }
     if (url === "/api/tiny/pipeline") return reply(INVENTORY);
     if (url === "/api/tiny/overview") {
       const asked = JSON.parse(String(init?.body)).holdings as { id: string; ticker: string; bought_on: string; threshold: number }[];
@@ -511,6 +517,32 @@ describe("the chat, from picking a stock to the result card", () => {
     fireEvent.click(await screen.findByRole("button", { name: "มีเหตุผลใหม่" }));
     const option = await screen.findByRole("button", { name: "การท่องเที่ยวและการเดินทางกำลังฟื้น" });
     expect(option.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("takes any stock with prices by its ticker, not only the demo buttons, and starts six months back", async () => {
+    fakeBackend();
+    render(<TinyPage />);
+    await screen.findByRole("button", { name: "AOT" });
+    const field = await screen.findByLabelText("หุ้นตัวอื่น พิมพ์ชื่อย่อ");
+    fireEvent.change(field, { target: { value: "zzz" } });
+    fireEvent.click(screen.getByRole("button", { name: /^เลือก/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("ไม่มี ZZZ ในข้อมูลราคา");
+    fireEvent.change(field, { target: { value: "kbank" } });
+    fireEvent.click(screen.getByRole("button", { name: /^เลือก/ }));
+    await screen.findByRole("button", { name: /ใช้วันนี้/ });
+    expect(document.body.textContent).toContain("KBANK ซื้อแล้ว หรือยังดูอยู่");
+    expect(document.body.textContent).toContain("หกเดือนก่อนวันล่าสุดที่มีราคา");
+    expect(document.body.textContent).toContain("1 มิ.ย. 69");                      // the day is also written the Thai way next to the field
+  });
+
+  it("puts the person's signals first in the chat card, and lists the newest headlines to read without AI", async () => {
+    fakeBackend();
+    const card = await recordAndCheck();
+    const parts = [...card.querySelectorAll("[data-part]")].map((part) => part.getAttribute("data-part"));
+    expect(parts.indexOf("signals")).toBeLessThan(parts.indexOf("reasons"));
+    const reasons = card.querySelector('[data-part="reasons"]') as HTMLElement;
+    expect(reasons.querySelectorAll(".tn-news li").length).toBeGreaterThan(0);
+    expect(reasons.textContent).toContain("อ่านเองได้เลย");
   });
 
   it("takes where the idea came from in the user's own words when no offered answer fits", async () => {

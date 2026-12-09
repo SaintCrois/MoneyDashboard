@@ -226,6 +226,31 @@ def demo(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/tiny/stocks")
+def stocks(db: Session = Depends(get_db)):
+    """Every stock this server can check (a known company with prices), for the chat's "another stock" field.
+
+    Each comes with a starting window: the last six months of prices, which the person changes to the
+    day they actually bought. Unlike the demo stocks, nothing about it was picked for a demo.
+    """
+    from app.services.price_split_service import _all_prices, _foreign_prices
+    try:
+        priced = {**_all_prices(), **_foreign_prices()}
+    except PriceDataUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    out = []
+    for company in _companies(db):
+        ticker = company["ticker"].upper()
+        rows = priced.get(ticker)
+        if not rows:
+            continue
+        first, last = rows[0].day, rows[-1].day
+        start = max(first, last - timedelta(days=182))
+        out.append({"ticker": ticker, "name": company["name"], "market": company.get("market", "TH"),
+                    "window": {"start": start.isoformat(), "end": last.isoformat(), "change_pct": None}})
+    return {"stocks": sorted(out, key=lambda item: item["ticker"])}
+
+
 @router.get("/tiny/pipeline")
 def pipeline(db: Session = Depends(get_db)):
     """The data the system reads and what each step does with it, for people who want to see how it works."""

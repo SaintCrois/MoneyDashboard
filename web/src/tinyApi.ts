@@ -3,8 +3,9 @@
 export interface DemoStock {
   ticker: string;
   name: string;
-  window: { start: string; end: string; change_pct: number };
-  /** News stored for that window: any, naming the company, and about its business. */
+  /** For a demo stock, its steepest fall in the data; for any other stock, the last six months (change_pct null). */
+  window: { start: string; end: string; change_pct: number | null };
+  /** News stored for that window: any, naming the company, and about its business. Not counted for the full stock list (zeros). */
   news: { in_window: number; named: number; related: number };
 }
 
@@ -491,6 +492,11 @@ const post = (path: string, body: unknown) =>
 
 export const tinyApi = {
   demo: () => fetch("/api/tiny/demo").then((r) => json<Demo>(r)),
+  /** Every stock this server can check, for the "another stock" field. */
+  stocks: () =>
+    fetch("/api/tiny/stocks")
+      .then((r) => json<{ stocks: Omit<DemoStock, "news">[] }>(r))
+      .then((got) => ({ stocks: got.stocks.map((s): DemoStock => ({ ...s, news: { in_window: 0, named: 0, related: 0 } })) })),
   pipeline: () => fetch("/api/tiny/pipeline").then((r) => json<Inventory>(r)),
   reasons: (ticker: string) =>
     fetch(`/api/tiny/reasons/${encodeURIComponent(ticker)}`).then((r) =>

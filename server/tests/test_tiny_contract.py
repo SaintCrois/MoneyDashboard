@@ -98,3 +98,12 @@ def test_overview_never_calls_the_model(client, monkeypatch):
                           "reason_ids": ["dividend"]}]}
     data = client.post("/api/tiny/overview", json=body).json()
     assert "ai" not in data["holdings"][0] and "ไม่ได้เรียก AI" in data["note"]
+
+
+def test_stocks_lists_every_checkable_stock_with_a_starting_window(client):
+    data = client.get("/api/tiny/stocks").json()["stocks"]
+    demo = {s["ticker"] for s in client.get("/api/tiny/demo").json()["stocks"]}
+    tickers = [s["ticker"] for s in data]
+    assert tickers == sorted(tickers) and demo <= set(tickers)
+    for s in data:
+        assert s["name"] and s["window"]["start"] < s["window"]["end"]

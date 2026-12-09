@@ -112,6 +112,10 @@ export function Chat({
   /** The portfolio Tiny "read" from the picture, waiting for the user to say it is right. */
   const [draft, setDraft] = useState<Holding[] | null>(null);
   const [outlets] = useStored<string[] | null>(OUTLETS_KEY, null);
+  /** Every checkable stock, for a stock that is not among the demo buttons. Loaded once. */
+  const [others, setOthers] = useState<DemoStock[]>([]);
+  const [otherText, setOtherText] = useState("");
+  const [otherProblem, setOtherProblem] = useState("");
   const startedAt = useRef(0);
   /** Counts stock choices, so an answer for an earlier choice is ignored when it arrives late. */
   const choiceNo = useRef(0);
@@ -124,6 +128,27 @@ export function Chat({
 
   const push = (...items: Without<Msg, "id">[]) =>
     setMsgs((current) => [...current, ...items.map((item) => ({ ...item, id: nextId.current++, at: clock() }) as Msg)]);
+
+  useEffect(() => {
+    tinyApi.stocks().then(
+      (got) => setOthers(got.stocks),
+      () => undefined,
+    );
+  }, []);
+
+  /** Pick a stock typed by its ticker. Any stock with prices can be recorded, not only the demo ones. */
+  function chooseOther() {
+    const wanted = otherText.trim().toUpperCase();
+    if (!wanted) return;
+    const found = demo.stocks.find((s) => s.ticker === wanted) ?? others.find((s) => s.ticker === wanted);
+    if (!found) {
+      setOtherProblem(`ไม่มี ${wanted} ในข้อมูลราคาที่ไทนี่ใช้ ลองพิมพ์ชื่อย่อหุ้นอีกครั้ง`);
+      return;
+    }
+    setOtherProblem("");
+    setOtherText("");
+    chooseStock(found);
+  }
 
   // What asking for AI takes on this server. Unknown is treated as "a code is needed".
   useEffect(() => {
@@ -740,6 +765,45 @@ export function Chat({
             </button>
           )}
         </div>
+        {others.length ? (
+          <form
+            className="tn-row"
+            onSubmit={(event) => {
+              event.preventDefault();
+              chooseOther();
+            }}
+          >
+            <label className="tn-field tn-field-grow">
+              <span>หุ้นตัวอื่น พิมพ์ชื่อย่อ</span>
+              <input
+                type="text"
+                list="tn-stock-list"
+                value={otherText}
+                maxLength={20}
+                autoComplete="off"
+                placeholder={`เช่น ${others.find((s) => !demo.stocks.some((d) => d.ticker === s.ticker))?.ticker ?? "KBANK"}`}
+                onChange={(e) => setOtherText(e.target.value)}
+              />
+            </label>
+            {/* Outside the label, so the field's name stays "หุ้นตัวอื่น พิมพ์ชื่อย่อ" and not every company name. */}
+            <datalist id="tn-stock-list">
+              {others.map((s) => (
+                <option key={s.ticker} value={s.ticker}>
+                  {s.name}
+                </option>
+              ))}
+            </datalist>
+            <button type="submit" className="tn-btn tn-btn-ghost" disabled={!otherText.trim()}>
+              เลือก
+              <ArrowRight aria-hidden size={16} />
+            </button>
+          </form>
+        ) : null}
+        {otherProblem ? (
+          <p className="tn-fine" role="alert">
+            {otherProblem}
+          </p>
+        ) : null}
         <p className="tn-hint">
           <Phrases
             text={
@@ -785,12 +849,19 @@ export function Chat({
             <span>{words.day}</span>
             <input type="date" value={bought} min={firstDay} max={lastDay} onChange={(e) => setBought(e.target.value)} />
           </label>
+          {bought ? <span className="tn-date-th">{thaiDate(bought)}</span> : null}
           <button type="button" className="tn-btn tn-btn-primary" disabled={!bought} onClick={confirmBought}>
             ใช้วันนี้
             <ArrowRight aria-hidden size={16} />
           </button>
           <p className="tn-hint">
-            <Phrases text={`ใส่ ${thaiDate(stock.window.start)} ไว้ให้ก่อน เพราะเป็นจุดเริ่มของช่วงที่ ${stock.ticker} ลงแรงที่สุดในข้อมูล จะเปลี่ยนเป็นวันอื่นก็ได้`} />
+            <Phrases
+              text={
+                stock.window.change_pct === null
+                  ? `ใส่ ${thaiDate(stock.window.start)} ไว้ให้ก่อน คือหกเดือนก่อนวันล่าสุดที่มีราคา เปลี่ยนเป็นวันที่คุณซื้อจริงได้`
+                  : `ใส่ ${thaiDate(stock.window.start)} ไว้ให้ก่อน เพราะเป็นจุดเริ่มของช่วงที่ ${stock.ticker} ลงแรงที่สุดในข้อมูล จะเปลี่ยนเป็นวันอื่นก็ได้`
+              }
+            />
           </p>
         </div>
       </div>
@@ -1138,9 +1209,10 @@ export function Chat({
     const dayField = (
       <>
         <label className="tn-field">
-          <span>{step === "checked" ? "ดูผลของวันที่" : "ข้ามไปวันที่"}</span>
+          <span>{step === "checked" ? "ดูผลของวันที่ (โหมดเดโม)" : "ข้ามไปวันที่ (โหมดเดโม)"}</span>
           <input type="date" value={asOf} min={note.bought_on} max={lastDay} onChange={(e) => setAsOf(e.target.value)} />
         </label>
+        {asOf ? <span className="tn-date-th">{thaiDate(asOf)}</span> : null}
         <button type="button" className={`tn-btn ${step === "checked" ? "tn-btn-ghost" : "tn-btn-primary"}`} disabled={!asOf || step === "checking"} onClick={runCheck}>
           {step === "checking" ? "กำลังเช็ก" : "ดูผลเช็ก"}
           <ArrowRight aria-hidden size={16} />

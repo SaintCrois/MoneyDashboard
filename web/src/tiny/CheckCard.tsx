@@ -87,9 +87,11 @@ export function ReasonRow({ reason, read, view, full }: { reason: CheckedReason;
               โค้ดจับคู่ด้วยคำสำคัญได้ {found} ข่าว แต่ AI อ่านเนื้อข่าวแล้วเห็นว่าไม่ได้พูดถึงเหตุผลข้อนี้{full ? "" : " อ่านข่าวเองได้ในหน้าเต็ม"}
             </p>
           ) : full ? null : (
-            <p className="tn-fine">ข่าวเรื่องนี้ในช่วงนี้ {found} ข่าว อ่านได้ในหน้าเต็ม</p>
+            <p className="tn-fine">
+              ข่าวเรื่องนี้ในช่วงนี้ {found} ข่าว{found > Math.min(3, reason.news.length) ? ` ล่าสุด ${Math.min(3, reason.news.length)} ข่าว อ่านเองได้เลย` : " อ่านเองได้เลย"}
+            </p>
           )}
-          {full ? <NewsLinks items={reason.news} /> : null}
+          {full ? <NewsLinks items={reason.news} /> : aiSaysNone ? null : <NewsLinks items={reason.news.slice(0, 3)} />}
         </>
       ) : null}
       {!full ? null : isMetric ? (
@@ -258,7 +260,7 @@ export function AiLine({ result, onAskAi, compact = false }: { result: CheckResu
     return (
       <div className="tn-locked">
         <p>
-          มีข่าว {read} ชิ้นที่เกี่ยวกับเหตุผลของคุณ {compact ? "ยังไม่ได้ให้ AI อ่าน AI ทำงานเฉพาะเมื่อคุณสั่ง" : ai?.note}
+          {compact ? "ให้ AI ช่วยอ่านว่าข่าวพวกนี้สนับสนุนหรือขัดกับเหตุผลของคุณได้ AI ทำงานเฉพาะเมื่อคุณสั่ง" : `มีข่าว ${read} ชิ้นที่เกี่ยวกับเหตุผลของคุณ ${ai?.note ?? ""}`}
         </p>
         {onAskAi ? <AiAccess needsCode={ai?.needs_code !== false} onAsk={onAskAi} folded={compact} /> : null}
       </div>
@@ -368,11 +370,35 @@ export function AnnouncedResults({ result, full = false }: { result: CheckResult
   );
 }
 
-export function OwnWords({ note, weight = null }: { note: Note; weight?: number | null }) {
+export function OwnWords({ note, weight = null, compact = false }: { note: Note; weight?: number | null; compact?: boolean }) {
   const plan = planText(note.plan);
   const wrongIf = (note.alerts?.typed ?? "").trim();
   const from = ideaText(note);
   if (!plan && !wrongIf && !from && weight === null) return null;
+  if (compact) {
+    // In the chat: the person's own words in a few short lines, with the link they pasted when there is one.
+    return (
+      <section className="tn-own tn-own-line" data-part="own">
+        <p>
+          {from ? (
+            <span className="tn-ph">
+              ไอเดียจาก {from}
+              {note.idea_link ? (
+                <>
+                  {" "}
+                  <SourceLink title={note.idea_link.title} url={note.idea_link.url} />
+                </>
+              ) : null}
+            </span>
+          ) : null}{" "}
+          {wrongIf ? <span className="tn-ph">จะไม่จริงเมื่อ {wrongIf}</span> : null}{" "}
+          {plan ? <span className="tn-ph">แผนถ้าไม่จริง: {plan}</span> : null}{" "}
+          {weight !== null ? <span className="tn-ph">{weight}% ของเงินในพอร์ต</span> : null}
+        </p>
+        <p className="tn-fine">ไทนี่ทวนคำของคุณให้ ไม่ได้แนะนำว่าควรทำอะไร</p>
+      </section>
+    );
+  }
   return (
     <section className="tn-own" data-part="own">
       <h4>สิ่งที่คุณบอกไว้เองตอนจด</h4>
@@ -499,10 +525,21 @@ export function CheckCard({
             {thaiDate(result.period.start)} ถึง {thaiDate(result.period.end)} {words.since}
             {note.stage === "watching" ? " ยังไม่ได้ซื้อ" : ""}
           </p>
-          {states ? <p className="tn-card-states">{states}</p> : null}
+          {states && full ? <p className="tn-card-states">{states}</p> : null}
         </div>
         <DataPill mode={result.data_mode} />
       </header>
+
+      {!full ? (
+        // In the chat the answer comes first: which of the person's own signals have happened.
+        <section data-part="signals" className="tn-card-verdict">
+          {result.triggers?.length ? (
+            <Triggers triggers={result.triggers} compact />
+          ) : (
+            <p className="tn-triggers-head">{hit ? `ถึงระดับลง ${threshold}% ที่คุณตั้งไว้` : `ยังไม่ถึงระดับลง ${threshold}% ที่คุณตั้งไว้`}</p>
+          )}
+        </section>
+      ) : null}
 
       <section data-part="reasons">
         <h4>เหตุผลที่คุณจดไว้ กับข้อมูล ณ {thaiDate(result.period.end)}</h4>
@@ -524,15 +561,17 @@ export function CheckCard({
 
       <AnnouncedResults result={result} full={full} />
 
-      <OwnWords note={note} weight={weight} />
+      <OwnWords note={note} weight={weight} compact={!full} />
 
-      <section data-part="signals">
-        {result.triggers?.length ? (
-          <Triggers triggers={result.triggers} compact={!full} />
-        ) : (
-          <p className="tn-fine">{hit ? `ถึงระดับลง ${threshold}% ที่คุณตั้งไว้` : `ยังไม่ถึงระดับลง ${threshold}% ที่คุณตั้งไว้`}</p>
-        )}
-      </section>
+      {full ? (
+        <section data-part="signals">
+          {result.triggers?.length ? (
+            <Triggers triggers={result.triggers} />
+          ) : (
+            <p className="tn-fine">{hit ? `ถึงระดับลง ${threshold}% ที่คุณตั้งไว้` : `ยังไม่ถึงระดับลง ${threshold}% ที่คุณตั้งไว้`}</p>
+          )}
+        </section>
+      ) : null}
 
       <section data-part="parts">
         {full ? (
